@@ -24,7 +24,7 @@ backend/                 API Spring Boot (Maven)
     dashboard/           Statistiques selon le role
     email/               Envoi des relances par email via Resend (EmailSender, ResendEmailService)
     sms/                 Envoi des relances par SMS via Sent (SmsSender, SentSmsService)
-    storage/             Stockage local des fichiers sur volume Docker (LocalFileStorage)
+    storage/             Stockage des fichiers : FileStorage, LocalFileStorage (volume Docker) ou R2FileStorage (Cloudflare R2)
     config/              Securite, CORS, JWT, comptes et liens de demonstration
   src/main/resources/
     application.yml
@@ -79,7 +79,9 @@ Chaque relance creee est envoyee reellement si le fournisseur est configure. Cha
 
 - Ajout depuis le formulaire de creation ou depuis le detail d'un ticket (`POST /api/tickets/{id}/pieces`, multipart `file`, 10 Mo maximum).
 - Le navigateur reduit et compresse la photo (JPEG, 1600 px max) avant envoi.
-- Le serveur accepte JPEG/PNG, re-encode l'image en JPEG (1600 px max, qualite 0,82), genere une miniature (320 px, qualite 0,72) et stocke les deux fichiers dans le volume Docker `uploads-data` (`UPLOAD_DIR=/var/lib/copro/uploads`).
+- Le serveur accepte JPEG/PNG, re-encode l'image en JPEG (1600 px max, qualite 0,82), genere une miniature (320 px, qualite 0,72) et stocke les deux fichiers via l'interface `FileStorage`.
+- Stockage local par defaut : volume Docker `uploads-data` (`UPLOAD_DIR=/var/lib/copro/uploads`).
+- Stockage Cloudflare R2 : `STORAGE_TYPE=r2`, `R2_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`. Le bucket reste prive : l'API sert les images avec le jeton. Si une variable R2 manque, le backend refuse de demarrer.
 - Le detail du ticket affiche les miniatures ; un clic ouvre l'image en grand. Les images passent par l'API avec le jeton (`GET /api/tickets/{id}/pieces/{pieceId}` et `/thumbnail`).
 
 ## Comptes de demonstration
@@ -115,11 +117,11 @@ Deux immeubles : Residence Al Manar (Casablanca, 10 lots, 1000 tantiemes) et Res
 | POST | `/api/finances/appels-fonds/{appelId}/lignes/{ligneId}/relances` | SYNDIC | Envoyer une relance reelle (niveau 1 a 3, EMAIL ou SMS) et journaliser |
 | GET | `/api/finances/journal-envois?immeubleId=` | SYNDIC | 100 derniers envois de relances avec statut |
 | GET | `/api/tickets` | authentifie | Tickets (le prestataire ne voit que les siens) |
-| GET | `/api/tickets/{id}` | authentifie | Detail, historique, pieces jointes (miniatures) |
+| GET | `/api/tickets/{id}` | authentifie | Detail, historique, pieces jointes (miniatures) ; le prestataire doit etre assigne |
 | POST | `/api/tickets` | SYNDIC, COPROPRIETAIRE | Creer un ticket |
-| POST | `/api/tickets/{id}/pieces` | authentifie | Ajouter une photo (multipart `file`, 10 Mo max) |
-| GET | `/api/tickets/{id}/pieces/{pieceId}` | authentifie | Image envoyee (JPEG) |
-| GET | `/api/tickets/{id}/pieces/{pieceId}/thumbnail` | authentifie | Miniature (JPEG 320 px) |
+| POST | `/api/tickets/{id}/pieces` | authentifie | Ajouter une photo (multipart `file`, 10 Mo max) ; le prestataire doit etre assigne |
+| GET | `/api/tickets/{id}/pieces/{pieceId}` | authentifie | Image envoyee (JPEG) ; le prestataire doit etre assigne |
+| GET | `/api/tickets/{id}/pieces/{pieceId}/thumbnail` | authentifie | Miniature (JPEG 320 px) ; le prestataire doit etre assigne |
 | PATCH | `/api/tickets/{id}/statut` | SYNDIC, PRESTATAIRE | Changer le statut (journalise dans l'historique) |
 | PATCH | `/api/tickets/{id}/assignation` | SYNDIC | Assigner ou retirer un prestataire |
 | GET | `/api/tickets/prestataires` | authentifie | Liste des prestataires pour l'assignation |
@@ -133,7 +135,7 @@ Le jeton se transmet dans l'en-tete `Authorization: Bearer <jeton>`.
 - Le montant d'un paiement ne peut pas depasser le reste du.
 - Un appel de fonds repartit le montant au prorata des tantiemes ; la derniere ligne absorbe l'arrondi.
 - Trois niveaux de relance au maximum par ligne. Chaque relance est tentee sur le canal choisi et tracee dans le journal.
-- Un prestataire ne voit que les tickets qui lui sont assignes et ne peut modifier que ceux-ci.
+- Un prestataire ne voit que les tickets qui lui sont assignes et ne peut modifier que ceux-ci : liste, detail, photos, upload et statut renvoient 403 pour tout autre ticket.
 - Les ecrans et actions finances sont reserves au syndic, cote interface et cote API.
 - Les photos de ticket sont re-encodees en JPEG (EXIF retire) et servies uniquement aux utilisateurs authentifies.
 
@@ -154,4 +156,4 @@ Le jeton se transmet dans l'en-tete `Authorization: Bearer <jeton>`.
 - Mettre un certificat HTTPS devant Nginx (Let's Encrypt, Certbot ou un reverse proxy existant).
 - Changer `JWT_SECRET`, `POSTGRES_PASSWORD`, ajouter l'origine publique dans `CORS_ALLOWED_ORIGINS` et desactiver `DEMO_SEED`.
 - Renseigner `RESEND_API_KEY` (domaine expediteur verifie) et `SENT_API_KEY` pour les envois reels.
-- Faire des sauvegardes regulieres des volumes `pgdata` et `uploads-data`.
+- Faire des sauvegardes regulieres du volume `pgdata`. En stockage local, sauvegarder aussi `uploads-data` ; en stockage R2, les fichiers sont chez Cloudflare.

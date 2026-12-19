@@ -103,13 +103,21 @@ public class TicketController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> detail(@PathVariable UUID id) {
+    public ResponseEntity<?> detail(@PathVariable UUID id, @AuthenticationPrincipal Jwt jwt) {
+        ResponseEntity<?> denied = checkAccess(id, jwt);
+        if (denied != null) {
+            return denied;
+        }
         return detailResponse(id);
     }
 
     @PostMapping(value = "/{id}/pieces", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> addPiece(@PathVariable UUID id, @RequestParam("file") MultipartFile file,
                                       @AuthenticationPrincipal Jwt jwt) {
+        ResponseEntity<?> denied = checkAccess(id, jwt);
+        if (denied != null) {
+            return denied;
+        }
         try {
             return ResponseEntity.status(HttpStatus.CREATED)
                     .body(photoService.ajouter(id, file, jwt.getClaimAsString("uid")));
@@ -119,13 +127,38 @@ public class TicketController {
     }
 
     @GetMapping("/{id}/pieces/{pieceId}")
-    public ResponseEntity<?> piece(@PathVariable UUID id, @PathVariable UUID pieceId) {
+    public ResponseEntity<?> piece(@PathVariable UUID id, @PathVariable UUID pieceId,
+                                   @AuthenticationPrincipal Jwt jwt) {
+        ResponseEntity<?> denied = checkAccess(id, jwt);
+        if (denied != null) {
+            return denied;
+        }
         return photoResponse(id, pieceId, false);
     }
 
     @GetMapping("/{id}/pieces/{pieceId}/thumbnail")
-    public ResponseEntity<?> pieceThumbnail(@PathVariable UUID id, @PathVariable UUID pieceId) {
+    public ResponseEntity<?> pieceThumbnail(@PathVariable UUID id, @PathVariable UUID pieceId,
+                                            @AuthenticationPrincipal Jwt jwt) {
+        ResponseEntity<?> denied = checkAccess(id, jwt);
+        if (denied != null) {
+            return denied;
+        }
         return photoResponse(id, pieceId, true);
+    }
+
+    private ResponseEntity<?> checkAccess(UUID ticketId, Jwt jwt) {
+        TicketState state = jdbc.sql("select statut, assigne_a from ticket where id = cast(:id as uuid)")
+                .param("id", ticketId.toString())
+                .query((rs, n) -> new TicketState(rs.getString("statut"), rs.getObject("assigne_a", UUID.class)))
+                .optional().orElse(null);
+        if (state == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Ticket introuvable"));
+        }
+        if ("PRESTATAIRE".equals(jwt.getClaimAsString("role"))
+                && (state.assigneA() == null || !state.assigneA().toString().equals(jwt.getClaimAsString("uid")))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Ce ticket ne vous est pas assigne"));
+        }
+        return null;
     }
 
     private ResponseEntity<?> photoResponse(UUID ticketId, UUID pieceId, boolean miniature) {
@@ -212,9 +245,9 @@ public class TicketController {
         if (state == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Ticket introuvable"));
         }
-        if ("PRESTATAIRE".equals(jwt.getClaimAsString("role"))
-                && (state.assigneA() == null || !state.assigneA().toString().equals(jwt.getClaimAsString("uid")))) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Ce ticket ne vous est pas assigne"));
+        ResponseEntity<?> denied = checkAccess(id, jwt);
+        if (denied != null) {
+            return denied;
         }
         if (state.statut().equals(request.statut())) {
             return detailResponse(id);

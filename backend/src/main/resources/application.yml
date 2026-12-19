@@ -42,9 +42,14 @@ app:
     enabled: ${DEMO_SEED:true}
     password: ${DEMO_PASSWORD:Demo@2026}
   storage:
+    type: ${STORAGE_TYPE:local}
     upload-dir: ${UPLOAD_DIR:/var/lib/copro/uploads}
     max-image-dimension: ${IMAGE_MAX_DIMENSION:1600}
     thumbnail-dimension: ${IMAGE_THUMB_DIMENSION:320}
+    r2-endpoint: ${R2_ENDPOINT:}
+    r2-bucket: ${R2_BUCKET:}
+    r2-access-key-id: ${R2_ACCESS_KEY_ID:}
+    r2-secret-access-key: ${R2_SECRET_ACCESS_KEY:}
   email:
     enabled: ${EMAIL_ENABLED:true}
     api-key: ${RESEND_API_KEY:}

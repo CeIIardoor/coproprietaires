@@ -17,7 +17,7 @@ import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
 import javax.imageio.stream.ImageOutputStream;
 
-import ma.copro.storage.LocalFileStorage;
+import ma.copro.storage.FileStorage;
 import ma.copro.storage.StorageProperties;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -25,7 +25,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 /**
  * Stocke les photos des tickets : l'image est re-encodee en JPEG (compression, EXIF retire)
- * et une miniature est generee. Les fichiers vivent sur le volume UPLOAD_DIR.
+ * et une miniature est generee. Les fichiers sont stockes via FileStorage (local ou R2).
  */
 @Service
 public class TicketPhotoService {
@@ -35,10 +35,10 @@ public class TicketPhotoService {
     private static final float THUMB_QUALITY = 0.72f;
 
     private final JdbcClient jdbc;
-    private final LocalFileStorage storage;
+    private final FileStorage storage;
     private final StorageProperties properties;
 
-    public TicketPhotoService(JdbcClient jdbc, LocalFileStorage storage, StorageProperties properties) {
+    public TicketPhotoService(JdbcClient jdbc, FileStorage storage, StorageProperties properties) {
         this.jdbc = jdbc;
         this.storage = storage;
         this.properties = properties;
@@ -82,9 +82,9 @@ public class TicketPhotoService {
         String url = "/api/tickets/" + ticketId + "/pieces/" + pieceId;
         String nomFichier = cleanName(file.getOriginalFilename());
 
-        storage.store(storageKey, mainBytes);
+        storage.store(storageKey, mainBytes, "image/jpeg");
         try {
-            storage.store(thumbnailKey, thumbBytes);
+            storage.store(thumbnailKey, thumbBytes, "image/jpeg");
             jdbc.sql("""
                             insert into ticket_piece_jointe
                                 (id, ticket_id, nom_fichier, url, storage_key, thumbnail_key, content_type,

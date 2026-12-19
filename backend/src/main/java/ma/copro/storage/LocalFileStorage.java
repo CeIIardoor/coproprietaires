@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Optional;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
@@ -14,7 +15,8 @@ import org.springframework.stereotype.Component;
  * Les cles sont generees par l'application (UUID), jamais fournies par le client.
  */
 @Component
-public class LocalFileStorage {
+@ConditionalOnProperty(prefix = "app.storage", name = "type", havingValue = "local", matchIfMissing = true)
+public class LocalFileStorage implements FileStorage {
 
     private final Path root;
 
@@ -27,7 +29,8 @@ public class LocalFileStorage {
         }
     }
 
-    public void store(String key, byte[] data) {
+    @Override
+    public void store(String key, byte[] data, String contentType) {
         Path target = resolve(key);
         try {
             Files.createDirectories(target.getParent());
@@ -37,6 +40,7 @@ public class LocalFileStorage {
         }
     }
 
+    @Override
     public Optional<byte[]> load(String key) {
         Path target = resolve(key);
         if (!Files.isRegularFile(target)) {
@@ -49,6 +53,7 @@ public class LocalFileStorage {
         }
     }
 
+    @Override
     public void deleteQuietly(String key) {
         if (key == null || key.isBlank()) {
             return;
