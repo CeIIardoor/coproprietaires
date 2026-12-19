@@ -1,0 +1,309 @@
+package ma.copro.ticket;
+
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/tickets")
+public class TicketController {
+
+    private static final Set<String> CATEGORIES = Set.of("FUITE", "ASCENSEUR", "PROPRETE", "ELECTRICITE", "SERRURERIE", "TRAVAUX", "AUTRE");
+    private static final Set<String> PRIORITES = Set.of("BASSE", "NORMALE", "HAUTE", "URGENTE");
+    private static final Set<String> STATUTS = Set.of("A_TRAITER", "EN_COURS", "ATTENTE_FOURNISSEUR", "RESOLU");
+
+    private static final String SELECT_BASE = """
+            select t.id, t.titre, t.description, t.categorie, t.priorite, t.statut, t.date_creation, t.date_cloture,
+                   t.immeuble_id, i.nom as immeuble_nom, lot.numero as lot_numero,
+                   t.assigne_a, a.full_name as assigne_nom, cp.full_name as cree_par_nom,
+                   (select count(*) from ticket_piece_jointe pj where pj.ticket_id = t.id) as nb_pieces,
+                   (select count(*) from ticket_historique h where h.ticket_id = t.id) as nb_evenements
+            from ticket t
+            join immeuble i on i.id = t.immeuble_id
+            left join lot on lot.id = t.lot_id
+            left join app_user a on a.id = t.assigne_a
+            left join app_user cp on cp.id = t.cree_par
+            """;
+
+    private static final RowMapper<TicketView> MAPPER = (rs, n) -> new TicketView(
+            rs.getObject("id", UUID.class),
+            rs.getString("titre"),
+            rs.getString("description"),
+            rs.getString("categorie"),
+            rs.getString("priorite"),
+            rs.getString("statut"),
+            toInstant(rs.getObject("date_creation", OffsetDateTime.class)),
+            toInstant(rs.getObject("date_cloture", OffsetDateTime.class)),
+            rs.getObject("immeuble_id", UUID.class),
+            rs.getString("immeuble_nom"),
+            rs.getString("lot_numero"),
+            rs.getObject("assigne_a", UUID.class),
+            rs.getString("assigne_nom"),
+            rs.getString("cree_par_nom"),
+            rs.getInt("nb_pieces"),
+            rs.getInt("nb_evenements"));
+
+    private final JdbcClient jdbc;
+
+    public TicketController(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    private static Instant toInstant(OffsetDateTime value) {
+        return value == null ? null : value.toInstant();
+    }
+
+    @GetMapping
+    public List<TicketView> list(@AuthenticationPrincipal Jwt jwt) {
+        boolean onlyAssigned = "PRESTATAIRE".equals(jwt.getClaimAsString("role"));
+        JdbcClient.StatementSpec spec = jdbc.sql(SELECT_BASE
+                + (onlyAssigned ? " where t.assigne_a = cast(:userId as uuid)" : "")
+                + " order by case t.priorite when 'URGENTE' then 0 when 'HAUTE' then 1 when 'NORMALE' then 2 else 3 end,"
+                + " t.date_creation desc");
+        if (onlyAssigned) {
+            spec = spec.param("userId", jwt.getClaimAsString("uid"));
+        }
+        return spec.query(MAPPER).list();
+    }
+
+    @GetMapping("/prestataires")
+    public List<PrestataireView> prestataires() {
+        return jdbc.sql("select id, full_name, email from app_user where role = 'PRESTATAIRE' and enabled = true order by full_name")
+                .query((rs, n) -> new PrestataireView(rs.getObject("id", UUID.class), rs.getString("full_name"), rs.getString("email")))
+                .list();
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<?> detail(@PathVariable UUID id) {
+        return detailResponse(id);
+    }
+
+    @PostMapping
+    @PreAuthorize("hasAnyRole('SYNDIC','COPROPRIETAIRE')")
+    public ResponseEntity<?> create(@Valid @RequestBody CreateTicketRequest request, @AuthenticationPrincipal Jwt jwt) {
+        if (!CATEGORIES.contains(request.categorie())) {
+            return bad("Categorie invalide");
+        }
+        if (!PRIORITES.contains(request.priorite())) {
+            return bad("Priorite invalide");
+        }
+        long immeubles = jdbc.sql("select count(*) from immeuble where id = cast(:id as uuid)")
+                .param("id", request.immeubleId().toString()).query(Long.class).single();
+        if (immeubles == 0) {
+            return bad("Immeuble introuvable");
+        }
+        if (request.lotId() != null) {
+            long lots = jdbc.sql("select count(*) from lot where id = cast(:lotId as uuid) and immeuble_id = cast(:immeubleId as uuid)")
+                    .param("lotId", request.lotId().toString())
+                    .param("immeubleId", request.immeubleId().toString())
+                    .query(Long.class).single();
+            if (lots == 0) {
+                return bad("Le lot n'appartient pas a cet immeuble");
+            }
+        }
+        UUID ticketId = UUID.randomUUID();
+        if (request.lotId() == null) {
+            jdbc.sql("insert into ticket (id, immeuble_id, titre, description, categorie, priorite, statut, cree_par)"
+                            + " values (cast(:id as uuid), cast(:immeubleId as uuid), :titre, :description, :categorie, :priorite, 'A_TRAITER', cast(:creePar as uuid))")
+                    .param("id", ticketId.toString())
+                    .param("immeubleId", request.immeubleId().toString())
+                    .param("titre", request.titre().trim())
+                    .param("description", request.description() == null ? null : request.description().trim())
+                    .param("categorie", request.categorie())
+                    .param("priorite", request.priorite())
+                    .param("creePar", jwt.getClaimAsString("uid"))
+                    .update();
+        } else {
+            jdbc.sql("insert into ticket (id, immeuble_id, lot_id, titre, description, categorie, priorite, statut, cree_par)"
+                            + " values (cast(:id as uuid), cast(:immeubleId as uuid), cast(:lotId as uuid), :titre, :description, :categorie, :priorite, 'A_TRAITER', cast(:creePar as uuid))")
+                    .param("id", ticketId.toString())
+                    .param("immeubleId", request.immeubleId().toString())
+                    .param("lotId", request.lotId().toString())
+                    .param("titre", request.titre().trim())
+                    .param("description", request.description() == null ? null : request.description().trim())
+                    .param("categorie", request.categorie())
+                    .param("priorite", request.priorite())
+                    .param("creePar", jwt.getClaimAsString("uid"))
+                    .update();
+        }
+        jdbc.sql("insert into ticket_historique (id, ticket_id, nouveau_statut, commentaire, auteur_id)"
+                        + " values (cast(:id as uuid), cast(:ticketId as uuid), 'A_TRAITER', :commentaire, cast(:auteur as uuid))")
+                .param("id", UUID.randomUUID().toString())
+                .param("ticketId", ticketId.toString())
+                .param("commentaire", "Creation du ticket")
+                .param("auteur", jwt.getClaimAsString("uid"))
+                .update();
+        return detailResponse(ticketId);
+    }
+
+    @PatchMapping("/{id}/statut")
+    @PreAuthorize("hasAnyRole('SYNDIC','PRESTATAIRE')")
+    public ResponseEntity<?> changeStatut(@PathVariable UUID id, @Valid @RequestBody StatutRequest request,
+                                          @AuthenticationPrincipal Jwt jwt) {
+        if (!STATUTS.contains(request.statut())) {
+            return bad("Statut invalide");
+        }
+        TicketState state = jdbc.sql("select statut, assigne_a from ticket where id = cast(:id as uuid)")
+                .param("id", id.toString())
+                .query((rs, n) -> new TicketState(rs.getString("statut"), rs.getObject("assigne_a", UUID.class)))
+                .optional().orElse(null);
+        if (state == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Ticket introuvable"));
+        }
+        if ("PRESTATAIRE".equals(jwt.getClaimAsString("role"))
+                && (state.assigneA() == null || !state.assigneA().toString().equals(jwt.getClaimAsString("uid")))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Ce ticket ne vous est pas assigne"));
+        }
+        if (state.statut().equals(request.statut())) {
+            return detailResponse(id);
+        }
+        if ("RESOLU".equals(request.statut())) {
+            jdbc.sql("update ticket set statut = :statut, date_cloture = now() where id = cast(:id as uuid)")
+                    .param("statut", request.statut()).param("id", id.toString()).update();
+        } else {
+            jdbc.sql("update ticket set statut = :statut, date_cloture = null where id = cast(:id as uuid)")
+                    .param("statut", request.statut()).param("id", id.toString()).update();
+        }
+        jdbc.sql("insert into ticket_historique (id, ticket_id, ancien_statut, nouveau_statut, auteur_id)"
+                        + " values (cast(:id as uuid), cast(:ticketId as uuid), :ancien, :nouveau, cast(:auteur as uuid))")
+                .param("id", UUID.randomUUID().toString())
+                .param("ticketId", id.toString())
+                .param("ancien", state.statut())
+                .param("nouveau", request.statut())
+                .param("auteur", jwt.getClaimAsString("uid"))
+                .update();
+        return detailResponse(id);
+    }
+
+    @PatchMapping("/{id}/assignation")
+    @PreAuthorize("hasRole('SYNDIC')")
+    public ResponseEntity<?> assign(@PathVariable UUID id, @RequestBody AssignationRequest request,
+                                    @AuthenticationPrincipal Jwt jwt) {
+        TicketState state = jdbc.sql("select statut, assigne_a from ticket where id = cast(:id as uuid)")
+                .param("id", id.toString())
+                .query((rs, n) -> new TicketState(rs.getString("statut"), rs.getObject("assigne_a", UUID.class)))
+                .optional().orElse(null);
+        if (state == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Ticket introuvable"));
+        }
+        String commentaire;
+        if (request.assigneA() == null) {
+            jdbc.sql("update ticket set assigne_a = null where id = cast(:id as uuid)")
+                    .param("id", id.toString()).update();
+            commentaire = "Assignation retiree";
+        } else {
+            PrestataireView prestataire = jdbc.sql(
+                            "select id, full_name, email from app_user where id = cast(:id as uuid) and role = 'PRESTATAIRE'")
+                    .param("id", request.assigneA().toString())
+                    .query((rs, n) -> new PrestataireView(rs.getObject("id", UUID.class), rs.getString("full_name"), rs.getString("email")))
+                    .optional().orElse(null);
+            if (prestataire == null) {
+                return bad("Prestataire introuvable");
+            }
+            jdbc.sql("update ticket set assigne_a = cast(:assigne as uuid) where id = cast(:id as uuid)")
+                    .param("assigne", prestataire.id().toString())
+                    .param("id", id.toString()).update();
+            commentaire = "Assigne a " + prestataire.fullName();
+        }
+        jdbc.sql("insert into ticket_historique (id, ticket_id, ancien_statut, nouveau_statut, commentaire, auteur_id)"
+                        + " values (cast(:id as uuid), cast(:ticketId as uuid), :statut, :statut, :commentaire, cast(:auteur as uuid))")
+                .param("id", UUID.randomUUID().toString())
+                .param("ticketId", id.toString())
+                .param("statut", state.statut())
+                .param("commentaire", commentaire)
+                .param("auteur", jwt.getClaimAsString("uid"))
+                .update();
+        return detailResponse(id);
+    }
+
+    private ResponseEntity<?> detailResponse(UUID id) {
+        TicketView ticket = jdbc.sql(SELECT_BASE + " where t.id = cast(:id as uuid)")
+                .param("id", id.toString())
+                .query(MAPPER).optional().orElse(null);
+        if (ticket == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Ticket introuvable"));
+        }
+        List<HistoriqueView> historique = jdbc.sql(
+                        "select h.id, h.ancien_statut, h.nouveau_statut, h.commentaire, h.date_creation, u.full_name as auteur_nom "
+                                + "from ticket_historique h left join app_user u on u.id = h.auteur_id "
+                                + "where h.ticket_id = cast(:id as uuid) order by h.date_creation asc")
+                .param("id", id.toString())
+                .query((rs, n) -> new HistoriqueView(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("ancien_statut"),
+                        rs.getString("nouveau_statut"),
+                        rs.getString("commentaire"),
+                        rs.getString("auteur_nom"),
+                        toInstant(rs.getObject("date_creation", OffsetDateTime.class))))
+                .list();
+        List<PieceJointeView> pieces = jdbc.sql(
+                        "select id, nom_fichier, url from ticket_piece_jointe where ticket_id = cast(:id as uuid) order by created_at")
+                .param("id", id.toString())
+                .query((rs, n) -> new PieceJointeView(
+                        rs.getObject("id", UUID.class), rs.getString("nom_fichier"), rs.getString("url")))
+                .list();
+        return ResponseEntity.ok(new TicketDetail(ticket, historique, pieces));
+    }
+
+    private static ResponseEntity<Map<String, Object>> bad(String message) {
+        return ResponseEntity.badRequest().body(Map.of("error", message));
+    }
+
+    public record TicketView(UUID id, String titre, String description, String categorie, String priorite, String statut,
+                             Instant dateCreation, Instant dateCloture, UUID immeubleId, String immeubleNom,
+                             String lotNumero, UUID assigneId, String assigneNom, String creeParNom, int nbPiecesJointes,
+                             int nbEvenements) {
+    }
+
+    public record HistoriqueView(UUID id, String ancienStatut, String nouveauStatut, String commentaire,
+                                 String auteurNom, Instant dateCreation) {
+    }
+
+    public record PieceJointeView(UUID id, String nomFichier, String url) {
+    }
+
+    public record PrestataireView(UUID id, String fullName, String email) {
+    }
+
+    public record TicketDetail(TicketView ticket, List<HistoriqueView> historique, List<PieceJointeView> piecesJointes) {
+    }
+
+    public record CreateTicketRequest(
+            @NotNull(message = "L'immeuble est obligatoire") UUID immeubleId,
+            UUID lotId,
+            @NotBlank(message = "Le titre est obligatoire") String titre,
+            String description,
+            @NotBlank(message = "La categorie est obligatoire") String categorie,
+            @NotBlank(message = "La priorite est obligatoire") String priorite) {
+    }
+
+    public record StatutRequest(@NotBlank(message = "Le statut est obligatoire") String statut) {
+    }
+
+    public record AssignationRequest(UUID assigneA) {
+    }
+
+    private record TicketState(String statut, UUID assigneA) {
+    }
+}

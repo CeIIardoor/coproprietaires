@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ApiError, api } from '../api/client'
-import { ROLE_LABELS, type AdminUser, type Role } from '../types'
-
-const ROLES: Role[] = ['SYNDIC', 'COPROPRIETAIRE', 'PRESTATAIRE']
+import { useI18n } from '../i18n/I18nContext'
+import { ROLES, type AdminUser, type Role } from '../types'
 
 export function UsersPage() {
+  const { t } = useI18n()
   const [users, setUsers] = useState<AdminUser[]>([])
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
@@ -14,8 +14,8 @@ export function UsersPage() {
   const load = useCallback(() => {
     api<AdminUser[]>('/api/users')
       .then(setUsers)
-      .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Chargement impossible'))
-  }, [])
+      .catch(() => setError(t('common.loadingError')))
+  }, [t])
 
   useEffect(load, [load])
 
@@ -33,15 +33,15 @@ export function UsersPage() {
           fullName: data.get('fullName'),
           email: data.get('email'),
           phone: data.get('phone') || null,
-          role: data.get('role'),
+          role: data.get('role') as Role,
           password: data.get('password'),
         },
       })
-      setSuccess(`Compte cree pour ${created.email}`)
+      setSuccess(t('users.created', { email: created.email }))
       form.reset()
       load()
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Creation impossible')
+      setFormError(err instanceof ApiError ? err.message : t('common.loadingError'))
     } finally {
       setSubmitting(false)
     }
@@ -50,42 +50,42 @@ export function UsersPage() {
   return (
     <div className="stack">
       <div>
-        <h1 className="page-title">Utilisateurs</h1>
-        <p className="muted">Gestion des comptes et des roles. Reserve au syndic.</p>
+        <h1 className="page-title">{t('users.title')}</h1>
+        <p className="muted">{t('users.subtitle')}</p>
       </div>
 
       <section className="card">
-        <h2>Nouveau compte</h2>
+        <h2>{t('users.newAccount')}</h2>
         <form className="form form-grid" onSubmit={handleCreate}>
           <label className="field">
-            <span>Nom complet</span>
+            <span>{t('users.fullName')}</span>
             <input name="fullName" required placeholder="M. Ahmed Alaoui" />
           </label>
           <label className="field">
-            <span>Email</span>
+            <span>{t('users.email')}</span>
             <input name="email" type="email" required placeholder="alaoui@exemple.ma" />
           </label>
           <label className="field">
-            <span>Telephone</span>
+            <span>{t('users.phone')}</span>
             <input name="phone" placeholder="06 00 00 00 00" />
           </label>
           <label className="field">
-            <span>Role</span>
+            <span>{t('users.role')}</span>
             <select name="role" defaultValue="COPROPRIETAIRE">
               {ROLES.map((role) => (
                 <option key={role} value={role}>
-                  {ROLE_LABELS[role]}
+                  {t(`role.${role}`)}
                 </option>
               ))}
             </select>
           </label>
           <label className="field">
-            <span>Mot de passe</span>
-            <input name="password" type="password" required minLength={8} placeholder="8 caracteres minimum" />
+            <span>{t('users.password')}</span>
+            <input name="password" type="password" required minLength={8} placeholder={t('users.passwordPlaceholder')} />
           </label>
           <div className="field field-action">
             <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Creation...' : 'Creer le compte'}
+              {submitting ? t('users.creating') : t('users.create')}
             </button>
           </div>
         </form>
@@ -94,7 +94,7 @@ export function UsersPage() {
       </section>
 
       <section className="card">
-        <h2>Comptes existants</h2>
+        <h2>{t('users.existing')}</h2>
         {error ? (
           <p className="error">{error}</p>
         ) : (
@@ -102,10 +102,10 @@ export function UsersPage() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Nom</th>
-                  <th>Email</th>
-                  <th>Telephone</th>
-                  <th>Role</th>
+                  <th>{t('users.name')}</th>
+                  <th>{t('users.email')}</th>
+                  <th>{t('users.phone')}</th>
+                  <th>{t('users.roleCol')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -115,7 +115,7 @@ export function UsersPage() {
                     <td>{user.email}</td>
                     <td>{user.phone ?? '-'}</td>
                     <td>
-                      <span className={`badge badge-${user.role.toLowerCase()}`}>{ROLE_LABELS[user.role]}</span>
+                      <span className={`badge badge-${user.role.toLowerCase()}`}>{t(`role.${user.role}`)}</span>
                     </td>
                   </tr>
                 ))}

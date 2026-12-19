@@ -1,10 +1,36 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { ROLE_LABELS } from '../types'
+import { useI18n } from '../i18n/I18nContext'
+import { LanguageSwitch } from './LanguageSwitch'
+import type { Role } from '../types'
+
+interface NavItem {
+  to: string
+  key: string
+  roles?: Role[]
+  end?: boolean
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { to: '/', key: 'nav.dashboard', end: true },
+  { to: '/immeubles', key: 'nav.immeubles' },
+  { to: '/finances', key: 'nav.finances', roles: ['SYNDIC'] },
+  { to: '/tickets', key: 'nav.tickets' },
+  { to: '/documents', key: 'nav.documents' },
+  { to: '/utilisateurs', key: 'nav.users', roles: ['SYNDIC'] },
+]
 
 export function Layout() {
   const { user, logout } = useAuth()
+  const { t } = useI18n()
   const navigate = useNavigate()
+  const location = useLocation()
+  const [menuOpen, setMenuOpen] = useState(false)
+
+  useEffect(() => {
+    setMenuOpen(false)
+  }, [location.pathname])
 
   if (!user) {
     return null
@@ -15,48 +41,53 @@ export function Layout() {
     navigate('/login', { replace: true })
   }
 
+  const items = NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(user.role))
+
   return (
     <div className="shell">
-      <aside className="sidebar">
+      {menuOpen ? <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} role="presentation" /> : null}
+      <aside className={`sidebar${menuOpen ? ' open' : ''}`}>
         <div className="brand brand-light">
           <span className="brand-mark">C</span>
           <span className="brand-name">Copro</span>
         </div>
         <nav className="nav">
-          <NavLink to="/" end className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}>
-            Tableau de bord
-          </NavLink>
-          {user.role === 'SYNDIC' ? (
+          {items.map((item) => (
             <NavLink
-              to="/utilisateurs"
+              key={item.to}
+              to={item.to}
+              end={item.end}
               className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
             >
-              Utilisateurs
+              {t(item.key)}
             </NavLink>
-          ) : null}
-          <span className="nav-link disabled" title="Lot 1">
-            Immeubles
-          </span>
-          <span className="nav-link disabled" title="Lot 2">
-            Finances
-          </span>
-          <span className="nav-link disabled" title="Lot 4">
-            Tickets
-          </span>
+          ))}
         </nav>
-        <p className="sidebar-foot muted-light">Lot 0 - squelette</p>
+        <p className="sidebar-foot muted-light">{t('nav.footer')}</p>
       </aside>
 
       <div className="main">
         <header className="topbar">
-          <div>
+          <button
+            type="button"
+            className="hamburger"
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-label={t('nav.menu')}
+            aria-expanded={menuOpen}
+          >
+            <span />
+            <span />
+            <span />
+          </button>
+          <div className="topbar-user">
             <strong>{user.fullName}</strong>
-            <span className="muted"> {user.email}</span>
+            <span className="muted topbar-email">{user.email}</span>
           </div>
           <div className="topbar-actions">
-            <span className={`badge badge-${user.role.toLowerCase()}`}>{ROLE_LABELS[user.role]}</span>
+            <LanguageSwitch />
+            <span className={`badge badge-${user.role.toLowerCase()}`}>{t(`role.${user.role}`)}</span>
             <button type="button" className="btn btn-ghost" onClick={handleLogout}>
-              Se deconnecter
+              {t('common.logout')}
             </button>
           </div>
         </header>
