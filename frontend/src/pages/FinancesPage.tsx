@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError, api, buildQuery } from '../api/client'
 import { Modal } from '../components/Modal'
-import { formatDate, formatMoney } from '../format'
+import { formatDate, formatDateTime, formatMoney } from '../format'
 import { useI18n } from '../i18n/I18nContext'
-import type { AppelFonds, FinanceSummary, ImmeubleSummary, LigneAppel } from '../types'
+import type { AppelFonds, FinanceSummary, ImmeubleSummary, JournalEnvoi, LigneAppel, RelanceResult } from '../types'
 
 interface Notice {
   type: 'ok' | 'err'
@@ -29,6 +29,17 @@ function statutClass(statut: string): string {
   }
 }
 
+function envoiStatutClass(statut: string): string {
+  switch (statut) {
+    case 'ENVOYE':
+      return 'badge badge-success'
+    case 'NON_CONFIGURE':
+      return 'badge badge-warn'
+    default:
+      return 'badge badge-danger'
+  }
+}
+
 function isoInDays(days: number): string {
   const date = new Date()
   date.setDate(date.getDate() + days)
@@ -42,6 +53,7 @@ export function FinancesPage() {
   const [immeubles, setImmeubles] = useState<ImmeubleSummary[]>([])
   const [summary, setSummary] = useState<FinanceSummary | null>(null)
   const [appels, setAppels] = useState<AppelFonds[]>([])
+  const [journal, setJournal] = useState<JournalEnvoi[]>([])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
 
@@ -70,10 +82,12 @@ export function FinancesPage() {
     Promise.all([
       api<FinanceSummary>(`/api/finances/summary${query}`),
       api<AppelFonds[]>(`/api/finances/appels-fonds${query}`),
+      api<JournalEnvoi[]>(`/api/finances/journal-envois${query}`),
     ])
-      .then(([s, a]) => {
+      .then(([s, a, j]) => {
         setSummary(s)
         setAppels(a)
+        setJournal(j)
         setError(null)
       })
       .catch(() => setError(t('common.loadingError')))
@@ -125,14 +139,30 @@ export function FinancesPage() {
     }
     setRelanceBusy(true)
     try {
-      const res = await api<{ niveau: number; canal: string }>(
+      const res = await api<RelanceResult>(
         `/api/finances/appels-fonds/${relanceTarget.appelId}/lignes/${relanceTarget.ligne.id}/relances`,
         { method: 'POST', body: { canal } },
       )
-      setNotice({
-        type: 'ok',
-        text: t('finances.relanceOk', { niveau: res.niveau, canal: t(`finances.canal.${res.canal}`) }),
-      })
+      if (res.statut === 'ENVOYE') {
+        setNotice({
+          type: 'ok',
+          text: t('finances.relanceOk', {
+            niveau: res.niveau,
+            canal: t(`finances.canal.${res.canal}`),
+            destinataire: res.destinataire ?? '-',
+          }),
+        })
+      } else {
+        setNotice({
+          type: 'err',
+          text: t('finances.relanceNotSent', {
+            niveau: res.niveau,
+            canal: t(`finances.canal.${res.canal}`),
+            raison: t(`finances.envoiStatut.${res.statut}`),
+            detail: res.erreur ? ` (${res.erreur})` : '',
+          }),
+        })
+      }
       setRelanceTarget(null)
       load()
     } catch (err) {
@@ -364,6 +394,53 @@ export function FinancesPage() {
         ))}
       </section>
 
+      <section className="card">
+        <h2>{t('finances.journalTitle')}</h2>
+        <p className="muted small">{t('finances.journalSubtitle')}</p>
+        {journal.length === 0 ? (
+          <p className="muted small">{t('finances.journalEmpty')}</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>{t('finances.dateEnvoi')}</th>
+                  <th>{t('finances.niveau')}</th>
+                  <th>{t('finances.destinataire')}</th>
+                  <th>{t('finances.canal')}</th>
+                  <th>{t('finances.statutEnvoi')}</th>
+                  <th>{t('finances.detail')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {journal.map((envoi) => (
+                  <tr key={envoi.id}>
+                    <td>{formatDateTime(envoi.dateEnvoi, lang)}</td>
+                    <td>
+                      {envoi.niveau}
+                      <div className="muted small">
+                        {envoi.coproprietaireNom ?? '-'}
+                        {envoi.lotNumero ? ` - ${envoi.lotNumero}` : ''}
+                      </div>
+                    </td>
+                    <td>{envoi.destinataire ?? '-'}</td>
+                    <td>{t(`finances.canal.${envoi.canal}`)}</td>
+                    <td>
+                      <span className={envoiStatutClass(envoi.statut)}>{t(`finances.envoiStatut.${envoi.statut}`)}</span>
+                      {envoi.erreur ? <div className="muted small">{envoi.erreur}</div> : null}
+                    </td>
+                    <td className="journal-detail">
+                      {envoi.sujet}
+                      <div className="muted small">{envoi.fournisseur ?? ''}{envoi.fournisseurMessageId ? ` - ${envoi.fournisseurMessageId}` : ''}</div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       {payTarget ? (
         <Modal
           title={t('finances.paiementTitle')}
@@ -423,6 +500,12 @@ export function FinancesPage() {
           onClose={() => setRelanceTarget(null)}
         >
           <p className="muted">{t('finances.relanceText')}</p>
+          <dl className="kv">
+            <dt>{t('finances.email')}</dt>
+            <dd>{relanceTarget.ligne.coproprietaireEmail ?? t('finances.noContact')}</dd>
+            <dt>{t('finances.telephone')}</dt>
+            <dd>{relanceTarget.ligne.coproprietaireTelephone ?? t('finances.noContact')}</dd>
+          </dl>
           <form className="form" onSubmit={submitRelance}>
             <label className="field">
               <span>{t('finances.canal')}</span>

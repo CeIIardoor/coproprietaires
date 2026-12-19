@@ -28,6 +28,19 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
       DEMO_SEED: ${DEMO_SEED:-true}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-Demo@2026}
+      UPLOAD_DIR: /var/lib/copro/uploads
+      EMAIL_ENABLED: ${EMAIL_ENABLED:-true}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: "${EMAIL_FROM:-Coproprietaires <no-reply@famonero.com>}"
+      EMAIL_REPLY_TO: ${EMAIL_REPLY_TO:-}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:8088}
+      SMS_ENABLED: ${SMS_ENABLED:-true}
+      SENT_API_KEY: ${SENT_API_KEY:-}
+      SENT_TEMPLATE_ID: ${SENT_TEMPLATE_ID:-}
+      SENT_FROM_NUMBER: ${SENT_FROM_NUMBER:-}
+      SMS_SANDBOX: ${SMS_SANDBOX:-false}
+    volumes:
+      - uploads-data:/var/lib/copro/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -49,3 +62,4 @@ services:
 
 volumes:
   pgdata:
+  uploads-data:

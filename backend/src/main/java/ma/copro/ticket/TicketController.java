@@ -1,5 +1,6 @@
 package ma.copro.ticket;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -10,7 +11,10 @@ import java.util.UUID;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -23,7 +27,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/tickets")
@@ -65,9 +71,11 @@ public class TicketController {
             rs.getInt("nb_evenements"));
 
     private final JdbcClient jdbc;
+    private final TicketPhotoService photoService;
 
-    public TicketController(JdbcClient jdbc) {
+    public TicketController(JdbcClient jdbc, TicketPhotoService photoService) {
         this.jdbc = jdbc;
+        this.photoService = photoService;
     }
 
     private static Instant toInstant(OffsetDateTime value) {
@@ -97,6 +105,39 @@ public class TicketController {
     @GetMapping("/{id}")
     public ResponseEntity<?> detail(@PathVariable UUID id) {
         return detailResponse(id);
+    }
+
+    @PostMapping(value = "/{id}/pieces", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> addPiece(@PathVariable UUID id, @RequestParam("file") MultipartFile file,
+                                      @AuthenticationPrincipal Jwt jwt) {
+        try {
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(photoService.ajouter(id, file, jwt.getClaimAsString("uid")));
+        } catch (TicketPhotoService.PhotoException exception) {
+            return ResponseEntity.status(exception.status()).body(Map.of("error", exception.getMessage()));
+        }
+    }
+
+    @GetMapping("/{id}/pieces/{pieceId}")
+    public ResponseEntity<?> piece(@PathVariable UUID id, @PathVariable UUID pieceId) {
+        return photoResponse(id, pieceId, false);
+    }
+
+    @GetMapping("/{id}/pieces/{pieceId}/thumbnail")
+    public ResponseEntity<?> pieceThumbnail(@PathVariable UUID id, @PathVariable UUID pieceId) {
+        return photoResponse(id, pieceId, true);
+    }
+
+    private ResponseEntity<?> photoResponse(UUID ticketId, UUID pieceId, boolean miniature) {
+        return photoService.charger(ticketId, pieceId, miniature)
+                .<ResponseEntity<?>>map(piece -> ResponseEntity.ok()
+                        .contentType(MediaType.parseMediaType(piece.contentType() == null
+                                ? MediaType.IMAGE_JPEG_VALUE : piece.contentType()))
+                        .cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate())
+                        .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                        .body(piece.bytes()))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .body(Map.of("error", "Piece jointe introuvable")));
     }
 
     @PostMapping
@@ -258,10 +299,22 @@ public class TicketController {
                         toInstant(rs.getObject("date_creation", OffsetDateTime.class))))
                 .list();
         List<PieceJointeView> pieces = jdbc.sql(
-                        "select id, nom_fichier, url from ticket_piece_jointe where ticket_id = cast(:id as uuid) order by created_at")
+                        "select id, nom_fichier, url, thumbnail_key, content_type, taille_octets, largeur, hauteur "
+                                + "from ticket_piece_jointe where ticket_id = cast(:id as uuid) order by created_at")
                 .param("id", id.toString())
-                .query((rs, n) -> new PieceJointeView(
-                        rs.getObject("id", UUID.class), rs.getString("nom_fichier"), rs.getString("url")))
+                .query((rs, n) -> {
+                    String url = rs.getString("url");
+                    String thumbnailKey = rs.getString("thumbnail_key");
+                    String contentType = rs.getString("content_type");
+                    Integer taille = rs.getObject("taille_octets", Integer.class);
+                    Integer largeur = rs.getObject("largeur", Integer.class);
+                    Integer hauteur = rs.getObject("hauteur", Integer.class);
+                    return new PieceJointeView(
+                            rs.getObject("id", UUID.class), rs.getString("nom_fichier"), url,
+                            thumbnailKey == null ? null : url + "/thumbnail",
+                            contentType == null || contentType.isBlank() ? null : contentType,
+                            taille, largeur, hauteur);
+                })
                 .list();
         return ResponseEntity.ok(new TicketDetail(ticket, historique, pieces));
     }
@@ -280,7 +333,8 @@ public class TicketController {
                                  String auteurNom, Instant dateCreation) {
     }
 
-    public record PieceJointeView(UUID id, String nomFichier, String url) {
+    public record PieceJointeView(UUID id, String nomFichier, String url, String thumbnailUrl, String contentType,
+                                  Integer tailleOctets, Integer largeur, Integer hauteur) {
     }
 
     public record PrestataireView(UUID id, String fullName, String email) {

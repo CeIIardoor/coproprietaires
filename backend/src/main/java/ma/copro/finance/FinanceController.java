@@ -2,7 +2,9 @@ package ma.copro.finance;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -39,9 +41,11 @@ public class FinanceController {
     private static final Set<String> CANAUX = Set.of("EMAIL", "SMS");
 
     private final JdbcClient jdbc;
+    private final RelanceNotifier relanceNotifier;
 
-    public FinanceController(JdbcClient jdbc) {
+    public FinanceController(JdbcClient jdbc, RelanceNotifier relanceNotifier) {
         this.jdbc = jdbc;
+        this.relanceNotifier = relanceNotifier;
     }
 
     @GetMapping("/summary")
@@ -117,7 +121,7 @@ public class FinanceController {
 
         JdbcClient.StatementSpec lineSpec = jdbc.sql(
                 "select l.id, l.appel_fonds_id, l.lot_id, lot.numero as lot_numero, lot.tantiemes, "
-                        + "c.prenom, c.nom, c.email, l.montant, "
+                        + "c.prenom, c.nom, c.email, c.telephone, l.montant, "
                         + "coalesce((select sum(p.montant) from paiement p where p.ligne_id = l.id), 0) as paye, "
                         + "coalesce((select max(r.niveau) from relance r where r.ligne_id = l.id), 0) as niveau_relance, "
                         + "(select count(*) from paiement p where p.ligne_id = l.id) as nb_paiements "
@@ -149,6 +153,7 @@ public class FinanceController {
                     rs.getInt("tantiemes"),
                     Names.full(rs.getString("prenom"), rs.getString("nom")),
                     rs.getString("email"),
+                    rs.getString("telephone"),
                     montant,
                     paye,
                     reste,
@@ -239,14 +244,59 @@ public class FinanceController {
             return bad("Niveau maximal de relance atteint");
         }
         int niveau = niveauActuel + 1;
+        UUID relanceId = UUID.randomUUID();
         jdbc.sql("insert into relance (id, ligne_id, niveau, canal) values (cast(:id as uuid), cast(:ligneId as uuid), :niveau, :canal)")
-                .param("id", UUID.randomUUID().toString())
+                .param("id", relanceId.toString())
                 .param("ligneId", ligneId.toString())
                 .param("niveau", niveau)
                 .param("canal", request.canal())
                 .update();
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(Map.of("niveau", niveau, "canal", request.canal()));
+        RelanceNotifier.EnvoiResult envoi = relanceNotifier.envoyer(relanceId, ligneId, niveau, request.canal());
+        return ResponseEntity.status(HttpStatus.CREATED).body(new RelanceResponse(niveau, envoi.canal(), envoi.statut(),
+                envoi.destinataire(), envoi.fournisseur(), envoi.fournisseurMessageId(), envoi.erreur()));
+    }
+
+    @GetMapping("/journal-envois")
+    public List<JournalEnvoiView> journalEnvois(@RequestParam(required = false) UUID immeubleId) {
+        boolean f = immeubleId != null;
+        JdbcClient.StatementSpec spec = jdbc.sql("""
+                select e.id, e.relance_id, r.niveau, e.canal, e.fournisseur, e.destinataire, e.sujet, e.contenu,
+                       e.statut, e.fournisseur_message_id, e.erreur, e.created_at,
+                       (select nullif(trim(concat_ws(' ', c2.prenom, c2.nom)), '')
+                        from proprietaire_lot pl2 join coproprietaire c2 on c2.id = pl2.coproprietaire_id
+                        where pl2.lot_id = l.lot_id and (pl2.date_fin is null or pl2.date_fin >= current_date)
+                        order by pl2.date_debut desc limit 1) as coproprietaire_nom,
+                       lot.numero as lot_numero, i.nom as immeuble_nom, a.libelle as appel_libelle
+                from relance_envoi e
+                join relance r on r.id = e.relance_id
+                join appel_fonds_ligne l on l.id = r.ligne_id
+                join appel_fonds a on a.id = l.appel_fonds_id
+                join immeuble i on i.id = a.immeuble_id
+                join lot on lot.id = l.lot_id
+                """ + (f ? " where a.immeuble_id = cast(:id as uuid)" : "") + " order by e.created_at desc limit 100");
+        if (f) {
+            spec = spec.param("id", immeubleId.toString());
+        }
+        return spec.query((rs, n) -> {
+            OffsetDateTime created = rs.getObject("created_at", OffsetDateTime.class);
+            return new JournalEnvoiView(
+                    rs.getObject("id", UUID.class),
+                    rs.getObject("relance_id", UUID.class),
+                    rs.getInt("niveau"),
+                    rs.getString("canal"),
+                    rs.getString("fournisseur"),
+                    rs.getString("destinataire"),
+                    rs.getString("sujet"),
+                    rs.getString("contenu"),
+                    rs.getString("statut"),
+                    rs.getString("fournisseur_message_id"),
+                    rs.getString("erreur"),
+                    created == null ? null : created.toInstant(),
+                    rs.getString("coproprietaire_nom"),
+                    rs.getString("lot_numero"),
+                    rs.getString("immeuble_nom"),
+                    rs.getString("appel_libelle"));
+        }).list();
     }
 
     @PostMapping("/appels-fonds")
@@ -336,8 +386,20 @@ public class FinanceController {
     }
 
     public record LigneView(UUID id, UUID lotId, String lotNumero, int tantiemes, String coproprietaireNom,
-                            String coproprietaireEmail, BigDecimal montant, BigDecimal paye, BigDecimal reste,
-                            String statut, long joursRetard, int niveauRelance, int nbPaiements) {
+                            String coproprietaireEmail, String coproprietaireTelephone, BigDecimal montant,
+                            BigDecimal paye, BigDecimal reste, String statut, long joursRetard, int niveauRelance,
+                            int nbPaiements) {
+    }
+
+    public record RelanceResponse(int niveau, String canal, String statut, String destinataire, String fournisseur,
+                                  String fournisseurMessageId, String erreur) {
+    }
+
+    public record JournalEnvoiView(UUID id, UUID relanceId, int niveau, String canal, String fournisseur,
+                                   String destinataire, String sujet, String contenu, String statut,
+                                   String fournisseurMessageId, String erreur, Instant dateEnvoi,
+                                   String coproprietaireNom, String lotNumero, String immeubleNom,
+                                   String appelLibelle) {
     }
 
     public record AppelView(UUID id, UUID immeubleId, String immeubleNom, String libelle, String type,

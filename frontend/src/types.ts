@@ -100,6 +100,7 @@ export interface LigneAppel {
   tantiemes: number
   coproprietaireNom: string
   coproprietaireEmail: string | null
+  coproprietaireTelephone: string | null
   montant: number
   paye: number
   reste: number
@@ -156,6 +157,40 @@ export interface PieceJointe {
   id: string
   nomFichier: string
   url: string
+  thumbnailUrl: string | null
+  contentType: string | null
+  tailleOctets: number | null
+  largeur: number | null
+  hauteur: number | null
+}
+
+export interface RelanceResult {
+  niveau: number
+  canal: string
+  statut: 'ENVOYE' | 'ECHEC' | 'NON_CONFIGURE' | 'DESTINATAIRE_ABSENT'
+  destinataire: string | null
+  fournisseur: string | null
+  fournisseurMessageId: string | null
+  erreur: string | null
+}
+
+export interface JournalEnvoi {
+  id: string
+  relanceId: string
+  niveau: number
+  canal: string
+  fournisseur: string | null
+  destinataire: string | null
+  sujet: string | null
+  contenu: string | null
+  statut: string
+  fournisseurMessageId: string | null
+  erreur: string | null
+  dateEnvoi: string
+  coproprietaireNom: string | null
+  lotNumero: string | null
+  immeubleNom: string
+  appelLibelle: string
 }
 
 export interface TicketDetail {

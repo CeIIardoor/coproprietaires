@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ApiError, api } from '../api/client'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { ApiError, api, apiBlob, apiUpload } from '../api/client'
 import { Modal } from '../components/Modal'
 import { useAuth } from '../auth/AuthContext'
 import { formatDateTime } from '../format'
+import { compressImage } from '../image'
 import { useI18n } from '../i18n/I18nContext'
-import type { ImmeubleDetail, ImmeubleSummary, Prestataire, Ticket, TicketDetail } from '../types'
+import type { ImmeubleDetail, ImmeubleSummary, PieceJointe, Prestataire, Ticket, TicketDetail } from '../types'
 
 const COLONNES = ['A_TRAITER', 'EN_COURS', 'ATTENTE_FOURNISSEUR', 'RESOLU']
 const CATEGORIES = ['FUITE', 'ASCENSEUR', 'PROPRETE', 'ELECTRICITE', 'SERRURERIE', 'TRAVAUX', 'AUTRE']
@@ -23,6 +24,64 @@ function prioriteClass(priorite: string): string {
   }
 }
 
+function AuthImage({
+  path,
+  alt,
+  className,
+  onClick,
+}: {
+  path: string
+  alt: string
+  className?: string
+  onClick?: () => void
+}) {
+  const [url, setUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    let objectUrl: string | null = null
+    setUrl(null)
+    apiBlob(path)
+      .then((blob) => {
+        if (!active) {
+          return
+        }
+        objectUrl = URL.createObjectURL(blob)
+        setUrl(objectUrl)
+      })
+      .catch(() => {
+        if (active) {
+          setUrl(null)
+        }
+      })
+    return () => {
+      active = false
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }
+  }, [path])
+
+  if (!url) {
+    return <span className={`${className ?? ''} photo-placeholder`} aria-hidden="true" />
+  }
+  if (onClick) {
+    return (
+      <button type="button" className="photo-button" onClick={onClick}>
+        <img src={url} alt={alt} className={className} />
+      </button>
+    )
+  }
+  return <img src={url} alt={alt} className={className} />
+}
+
+async function uploadPhoto(ticketId: string, file: File): Promise<PieceJointe> {
+  const compressed = await compressImage(file)
+  const form = new FormData()
+  form.append('file', compressed)
+  return apiUpload<PieceJointe>(`/api/tickets/${ticketId}/pieces`, form)
+}
+
 export function TicketsPage() {
   const { user } = useAuth()
   const { t, lang } = useI18n()
@@ -30,10 +89,13 @@ export function TicketsPage() {
   const [prestataires, setPrestataires] = useState<Prestataire[]>([])
   const [immeubles, setImmeubles] = useState<ImmeubleSummary[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   const [detail, setDetail] = useState<TicketDetail | null>(null)
   const [detailBusy, setDetailBusy] = useState(false)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [photoError, setPhotoError] = useState<string | null>(null)
+  const [photoView, setPhotoView] = useState<PieceJointe | null>(null)
 
   const [createOpen, setCreateOpen] = useState(false)
   const [cImmeuble, setCImmeuble] = useState('')
@@ -43,8 +105,10 @@ export function TicketsPage() {
   const [cDescription, setCDescription] = useState('')
   const [cCategorie, setCCategorie] = useState('FUITE')
   const [cPriorite, setCPriorite] = useState('NORMALE')
+  const [cPhotos, setCPhotos] = useState<File[]>([])
   const [cError, setCError] = useState<string | null>(null)
   const [cBusy, setCBusy] = useState(false)
+  const detailPhotoInput = useRef<HTMLInputElement | null>(null)
 
   const role = user?.role
   const canMove = role === 'SYNDIC' || role === 'PRESTATAIRE'
@@ -84,8 +148,9 @@ export function TicketsPage() {
     setDetailBusy(true)
     try {
       setDetail(await api<TicketDetail>(`/api/tickets/${id}`))
+      setPhotoError(null)
     } catch (err) {
-      setNotice(err instanceof ApiError ? err.message : t('common.loadingError'))
+      setNotice({ type: 'err', text: err instanceof ApiError ? err.message : t('common.loadingError') })
     } finally {
       setDetailBusy(false)
     }
@@ -94,13 +159,13 @@ export function TicketsPage() {
   async function moveStatut(ticket: Ticket, nextStatut: string) {
     try {
       await api(`/api/tickets/${ticket.id}/statut`, { method: 'PATCH', body: { statut: nextStatut } })
-      setNotice(t('tickets.statutOk'))
+      setNotice({ type: 'ok', text: t('tickets.statutOk') })
       load()
       if (detail?.ticket.id === ticket.id) {
         setDetail(await api<TicketDetail>(`/api/tickets/${ticket.id}`))
       }
     } catch (err) {
-      setNotice(err instanceof ApiError ? err.message : t('common.loadingError'))
+      setNotice({ type: 'err', text: err instanceof ApiError ? err.message : t('common.loadingError') })
     }
   }
 
@@ -110,13 +175,41 @@ export function TicketsPage() {
         method: 'PATCH',
         body: { assigneA: assigneId || null },
       })
-      setNotice(t('tickets.assignationOk'))
+      setNotice({ type: 'ok', text: t('tickets.assignationOk') })
       load()
       if (detail?.ticket.id === ticketId) {
         setDetail(await api<TicketDetail>(`/api/tickets/${ticketId}`))
       }
     } catch (err) {
-      setNotice(err instanceof ApiError ? err.message : t('common.loadingError'))
+      setNotice({ type: 'err', text: err instanceof ApiError ? err.message : t('common.loadingError') })
+    }
+  }
+
+  async function uploadDetailPhotos(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (!detail || files.length === 0) {
+      return
+    }
+    setPhotoBusy(true)
+    setPhotoError(null)
+    let uploaded = 0
+    try {
+      for (const file of files) {
+        await uploadPhoto(detail.ticket.id, file)
+        uploaded += 1
+      }
+      setDetail(await api<TicketDetail>(`/api/tickets/${detail.ticket.id}`))
+      setNotice({ type: 'ok', text: t('tickets.photosAdded', { count: uploaded }) })
+      load()
+    } catch (err) {
+      setPhotoError(err instanceof ApiError ? err.message : t('tickets.photoError'))
+      if (uploaded > 0) {
+        setDetail(await api<TicketDetail>(`/api/tickets/${detail.ticket.id}`))
+        load()
+      }
+    } finally {
+      setPhotoBusy(false)
     }
   }
 
@@ -126,7 +219,7 @@ export function TicketsPage() {
     setCError(null)
     try {
       const target = cImmeuble || immeubles[0]?.id
-      await api<TicketDetail>('/api/tickets', {
+      const created = await api<TicketDetail>('/api/tickets', {
         method: 'POST',
         body: {
           immeubleId: target,
@@ -137,13 +230,34 @@ export function TicketsPage() {
           priorite: cPriorite,
         },
       })
+      let uploaded = 0
+      let failed = 0
+      for (const file of cPhotos) {
+        try {
+          await uploadPhoto(created.ticket.id, file)
+          uploaded += 1
+        } catch {
+          failed += 1
+        }
+      }
       setCreateOpen(false)
       setCTitre('')
       setCDescription('')
       setCLot('')
       setCLots([])
       setCImmeuble('')
-      setNotice(t('tickets.createOk'))
+      setCPhotos([])
+      if (failed > 0) {
+        setNotice({
+          type: 'err',
+          text: t('tickets.createPhotosPartial', { ok: uploaded, failed }),
+        })
+      } else {
+        setNotice({
+          type: 'ok',
+          text: uploaded > 0 ? t('tickets.createOkWithPhotos', { count: uploaded }) : t('tickets.createOk'),
+        })
+      }
       load()
     } catch (err) {
       setCError(err instanceof ApiError ? err.message : t('common.loadingError'))
@@ -167,6 +281,7 @@ export function TicketsPage() {
               setCImmeuble('')
               setCLot('')
               setCError(null)
+              setCPhotos([])
               setCreateOpen(true)
             }}
           >
@@ -176,8 +291,8 @@ export function TicketsPage() {
       </div>
 
       {notice ? (
-        <p className="success" role="status">
-          {notice}
+        <p className={notice.type === 'ok' ? 'success' : 'error'} role="status">
+          {notice.text}
         </p>
       ) : null}
       {error ? <p className="error">{error}</p> : null}
@@ -208,6 +323,7 @@ export function TicketsPage() {
                         </span>
                         <span className="muted small">
                           {t(`categorie.${ticket.categorie}`)} - {ticket.assigneNom ?? t('tickets.nonAssigne')}
+                          {ticket.nbPiecesJointes > 0 ? ` - ${t('tickets.photosCount', { count: ticket.nbPiecesJointes })}` : ''}
                         </span>
                       </button>
                       {canMove ? (
@@ -308,19 +424,49 @@ export function TicketsPage() {
               </div>
             ) : null}
 
-            <div>
-              <h4>{t('tickets.pieces')}</h4>
+            <div className="stack-sm">
+              <div className="photo-head">
+                <h4>{t('tickets.pieces')}</h4>
+                <button
+                  type="button"
+                  className="btn btn-small btn-ghost"
+                  disabled={photoBusy}
+                  onClick={() => detailPhotoInput.current?.click()}
+                >
+                  {photoBusy ? t('tickets.photoUploading') : `+ ${t('tickets.addPhotos')}`}
+                </button>
+                <input
+                  ref={detailPhotoInput}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="visually-hidden"
+                  onChange={uploadDetailPhotos}
+                />
+              </div>
+              {photoError ? <p className="error">{photoError}</p> : null}
               {detail.piecesJointes.length === 0 ? (
                 <p className="muted small">{t('tickets.noPiece')}</p>
               ) : (
-                <ul className="doc-list">
+                <div className="photo-grid">
                   {detail.piecesJointes.map((piece) => (
-                    <li key={piece.id}>
-                      <span className="badge badge-neutral">Photo</span>
-                      <span>{piece.nomFichier}</span>
-                    </li>
+                    <figure className="photo-card" key={piece.id}>
+                      {piece.thumbnailUrl ? (
+                        <AuthImage
+                          path={piece.thumbnailUrl}
+                          alt={piece.nomFichier}
+                          className="photo-thumb"
+                          onClick={() => setPhotoView(piece)}
+                        />
+                      ) : (
+                        <span className="badge badge-neutral">Photo</span>
+                      )}
+                      <figcaption className="muted small" title={piece.nomFichier}>
+                        {piece.nomFichier}
+                      </figcaption>
+                    </figure>
                   ))}
-                </ul>
+                </div>
               )}
             </div>
 
@@ -343,6 +489,18 @@ export function TicketsPage() {
               </ol>
             </div>
           </div>
+        </Modal>
+      ) : null}
+
+      {photoView ? (
+        <Modal title={photoView.nomFichier} onClose={() => setPhotoView(null)}>
+          <AuthImage path={photoView.url} alt={photoView.nomFichier} className="photo-full" />
+          {photoView.tailleOctets ? (
+            <p className="muted small">
+              {photoView.largeur && photoView.hauteur ? `${photoView.largeur} x ${photoView.hauteur} px - ` : ''}
+              {Math.max(1, Math.round(photoView.tailleOctets / 1024))} {t('unit.ko')}
+            </p>
+          ) : null}
         </Modal>
       ) : null}
 
@@ -398,6 +556,20 @@ export function TicketsPage() {
                 placeholder={t('tickets.descriptionPlaceholder')}
               />
             </label>
+            <label className="field">
+              <span>{t('tickets.photos')}</span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(event) => setCPhotos(Array.from(event.target.files ?? []))}
+              />
+              <span className="muted small">
+                {cPhotos.length > 0
+                  ? t('tickets.photosSelected', { count: cPhotos.length })
+                  : t('tickets.photoHint')}
+              </span>
+            </label>
             <div className="field-row">
               <label className="field">
                 <span>{t('tickets.categorie')}</span>
@@ -426,7 +598,7 @@ export function TicketsPage() {
                 {t('common.cancel')}
               </button>
               <button type="submit" className="btn btn-primary" disabled={cBusy}>
-                {t('tickets.create')}
+                {cBusy ? t('tickets.photoUploading') : t('tickets.create')}
               </button>
             </div>
           </form>

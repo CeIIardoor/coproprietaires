@@ -6,8 +6,8 @@ Maquette cliquable couvrant :
 
 - authentification JWT et roles `SYNDIC`, `COPROPRIETAIRE`, `PRESTATAIRE` ;
 - immeubles, lots (tantiemes), coproprietaires, documents ;
-- finances : tresorerie, budget previsionnel / depenses reelles, appels de fonds, encaissement des paiements, relances ;
-- tickets en Kanban (a traiter, en cours, attente fournisseur, resolu) avec assignation, priorite, historique ;
+- finances : tresorerie, budget previsionnel / depenses reelles, appels de fonds, encaissement des paiements, relances reelles par email (Resend) ou SMS (Sent) avec journal des envois ;
+- tickets en Kanban (a traiter, en cours, attente fournisseur, resolu) avec assignation, priorite, historique et photos (compression + miniature) ;
 - interface en francais et anglais, adaptee mobile et bureau.
 
 ## Structure
@@ -18,10 +18,13 @@ backend/                 API Spring Boot (Maven)
     auth/                Connexion, jeton JWT, /api/auth/me
     user/                Comptes et roles (gestion reservee au syndic)
     immeuble/            Immeubles, lots, coproprietaires
-    finance/             Budget, depenses, appels de fonds, paiements, relances
-    ticket/              Tickets, historique, assignation, prestataires
+    finance/             Budget, depenses, appels de fonds, paiements, relances, journal des envois
+    ticket/              Tickets, historique, assignation, prestataires, photos (TicketPhotoService)
     document/            Documents (PV d'AG, reglements, contrats, devis)
     dashboard/           Statistiques selon le role
+    email/               Envoi des relances par email via Resend (EmailSender, ResendEmailService)
+    sms/                 Envoi des relances par SMS via Sent (SmsSender, SentSmsService)
+    storage/             Stockage local des fichiers sur volume Docker (LocalFileStorage)
     config/              Securite, CORS, JWT, comptes et liens de demonstration
   src/main/resources/
     application.yml
@@ -31,11 +34,14 @@ backend/                 API Spring Boot (Maven)
       V3__finances.sql               budget, poste_budget, depense, appel_fonds, appel_fonds_ligne, paiement, relance
       V4__tickets_documents.sql      document, ticket, ticket_piece_jointe, ticket_historique
       V5__seed_demo.sql              donnees de demonstration
+      V6__photos_tickets_journal_relances.sql  colonnes photo, table relance_envoi
 frontend/                React + TypeScript + Vite, build servi par Nginx
+  src/api/client.ts      Client API (JSON, upload multipart, images authentifiees)
+  src/image.ts           Compression des photos dans le navigateur (canvas, JPEG)
   src/i18n/              Traductions francais / anglais
   src/pages/             Connexion, tableau de bord, immeubles, finances, tickets, documents, utilisateurs
-  nginx.conf             Proxy /api vers le backend + fallback SPA
-docker-compose.yml       db + backend + frontend
+  nginx.conf             Proxy /api vers le backend + fallback SPA (limite 20 Mo)
+docker-compose.yml       db + backend + frontend (volumes pgdata et uploads-data)
 .env.example             Variables d'environnement
 ```
 
@@ -60,6 +66,21 @@ curl -X POST http://localhost:8088/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"syndic@demo.ma","password":"Demo@2026"}'
 ```
+
+## Envoi des relances (email / SMS)
+
+Chaque relance creee est envoyee reellement si le fournisseur est configure. Chaque tentative est enregistree dans la table `relance_envoi` (destinataire, sujet, contenu, statut `ENVOYE`, `ECHEC`, `NON_CONFIGURE` ou `DESTINATAIRE_ABSENT`, identifiant fournisseur, erreur) et affichee dans le journal des envois de la page Finances.
+
+- **Email (Resend)** : meme fournisseur et meme montage que le projet famonero (`RestClient`, `EmailSender`). Variables : `EMAIL_ENABLED`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, `PUBLIC_APP_URL`. Sans cle, la relance existe et le journal note `NON_CONFIGURE`.
+- **SMS (Sent, API v3)** : `POST /v3/messages` avec `x-api-key`. Variables : `SMS_ENABLED`, `SENT_API_KEY`, `SENT_TEMPLATE_ID` (facultatif, sinon texte libre), `SENT_FROM_NUMBER` (facultatif), `SMS_SANDBOX`. Les numeros locaux (`06...`) sont normalises en `+212...`. Sans cle, le journal note `NON_CONFIGURE`.
+- Un echec d'envoi n'annule pas la relance : seul le journal indique le statut et l'erreur.
+
+## Photos des tickets
+
+- Ajout depuis le formulaire de creation ou depuis le detail d'un ticket (`POST /api/tickets/{id}/pieces`, multipart `file`, 10 Mo maximum).
+- Le navigateur reduit et compresse la photo (JPEG, 1600 px max) avant envoi.
+- Le serveur accepte JPEG/PNG, re-encode l'image en JPEG (1600 px max, qualite 0,82), genere une miniature (320 px, qualite 0,72) et stocke les deux fichiers dans le volume Docker `uploads-data` (`UPLOAD_DIR=/var/lib/copro/uploads`).
+- Le detail du ticket affiche les miniatures ; un clic ouvre l'image en grand. Les images passent par l'API avec le jeton (`GET /api/tickets/{id}/pieces/{pieceId}` et `/thumbnail`).
 
 ## Comptes de demonstration
 
@@ -91,10 +112,14 @@ Deux immeubles : Residence Al Manar (Casablanca, 10 lots, 1000 tantiemes) et Res
 | GET | `/api/finances/appels-fonds?immeubleId=` | SYNDIC | Appels de fonds avec lignes, statuts et relances |
 | POST | `/api/finances/appels-fonds` | SYNDIC | Nouvel appel de fonds reparti au prorata des tantiemes |
 | POST | `/api/finances/appels-fonds/{appelId}/lignes/{ligneId}/paiements` | SYNDIC | Encaisser un paiement (partiel ou total) |
-| POST | `/api/finances/appels-fonds/{appelId}/lignes/{ligneId}/relances` | SYNDIC | Envoyer une relance (niveau 1 a 3, simule) |
+| POST | `/api/finances/appels-fonds/{appelId}/lignes/{ligneId}/relances` | SYNDIC | Envoyer une relance reelle (niveau 1 a 3, EMAIL ou SMS) et journaliser |
+| GET | `/api/finances/journal-envois?immeubleId=` | SYNDIC | 100 derniers envois de relances avec statut |
 | GET | `/api/tickets` | authentifie | Tickets (le prestataire ne voit que les siens) |
-| GET | `/api/tickets/{id}` | authentifie | Detail, historique, pieces jointes |
+| GET | `/api/tickets/{id}` | authentifie | Detail, historique, pieces jointes (miniatures) |
 | POST | `/api/tickets` | SYNDIC, COPROPRIETAIRE | Creer un ticket |
+| POST | `/api/tickets/{id}/pieces` | authentifie | Ajouter une photo (multipart `file`, 10 Mo max) |
+| GET | `/api/tickets/{id}/pieces/{pieceId}` | authentifie | Image envoyee (JPEG) |
+| GET | `/api/tickets/{id}/pieces/{pieceId}/thumbnail` | authentifie | Miniature (JPEG 320 px) |
 | PATCH | `/api/tickets/{id}/statut` | SYNDIC, PRESTATAIRE | Changer le statut (journalise dans l'historique) |
 | PATCH | `/api/tickets/{id}/assignation` | SYNDIC | Assigner ou retirer un prestataire |
 | GET | `/api/tickets/prestataires` | authentifie | Liste des prestataires pour l'assignation |
@@ -107,14 +132,15 @@ Le jeton se transmet dans l'en-tete `Authorization: Bearer <jeton>`.
 - Le statut d'une ligne d'appel de fonds n'est pas stocke : il est calcule a partir des paiements et de la date limite (`PAYE`, `A_VENIR`, `PARTIEL`, `EN_RETARD`, `IMPAYE`, `PARTIEL_EN_RETARD`).
 - Le montant d'un paiement ne peut pas depasser le reste du.
 - Un appel de fonds repartit le montant au prorata des tantiemes ; la derniere ligne absorbe l'arrondi.
-- Trois niveaux de relance au maximum par ligne.
+- Trois niveaux de relance au maximum par ligne. Chaque relance est tentee sur le canal choisi et tracee dans le journal.
 - Un prestataire ne voit que les tickets qui lui sont assignes et ne peut modifier que ceux-ci.
 - Les ecrans et actions finances sont reserves au syndic, cote interface et cote API.
+- Les photos de ticket sont re-encodees en JPEG (EXIF retire) et servies uniquement aux utilisateurs authentifies.
 
 ## Langues et affichage
 
 - Francais (par defaut) et anglais : selecteur FR / EN dans la barre superieure et sur la page de connexion, choix memorise dans le navigateur.
-- Mobile : menu lateral coulissant, colonnes Kanban defilantes horizontalement, tableaux defilants.
+- Mobile : menu lateral coulissant, colonnes Kanban defilantes horizontalement, tableaux defilants, grille de photos adaptative.
 - Bureau : barre laterale fixe, Kanban sur 4 colonnes.
 - Les donnees de demonstration (noms, libelles) restent en francais.
 
@@ -127,4 +153,5 @@ Le jeton se transmet dans l'en-tete `Authorization: Bearer <jeton>`.
 
 - Mettre un certificat HTTPS devant Nginx (Let's Encrypt, Certbot ou un reverse proxy existant).
 - Changer `JWT_SECRET`, `POSTGRES_PASSWORD`, ajouter l'origine publique dans `CORS_ALLOWED_ORIGINS` et desactiver `DEMO_SEED`.
-- Faire des sauvegardes regulieres du volume `pgdata`.
+- Renseigner `RESEND_API_KEY` (domaine expediteur verifie) et `SENT_API_KEY` pour les envois reels.
+- Faire des sauvegardes regulieres des volumes `pgdata` et `uploads-data`.
