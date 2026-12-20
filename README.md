@@ -26,6 +26,7 @@ backend/                 API Spring Boot (Maven)
     sms/                 Envoi des relances par SMS via Sent (SmsSender, SentSmsService)
     storage/             Stockage local des fichiers sur volume Docker (FileStorage, LocalFileStorage)
     disk/                Surveillance du disque : DiskWatcher (email a 75 %) et DiskGuard (suppression a 95 %)
+    ratelimit/           Limitation des requetes /api par adresse IP (RateLimitFilter)
     config/              Securite, CORS, JWT, comptes et liens de demonstration
   src/main/resources/
     application.yml
@@ -90,6 +91,14 @@ La surveillance verifie l'utilisation du disque toutes les 5 minutes (`DISK_CHEC
 - A 75 % (`DISK_ALERT_PERCENT`), un email d'alerte est envoye a `DISK_ALERT_EMAIL` (`laouinayassine@gmail.com` par defaut) via Resend. L'alerte n'est renvoyee qu'apres une baisse sous le seuil puis un nouveau depassement.
 - A 95 % (`DISK_GUARD_PERCENT`), `DiskGuard` supprime les fichiers les plus anciens du stockage local jusqu'a repasser sous le seuil. Les lignes en base restent en place ; les photos supprimees renvoient 404.
 - `DISK_MONITOR_ENABLED=false` desactive la surveillance.
+
+## Limites de requetes et taille des fichiers
+
+- Limitation par adresse IP sur `/api/` (compteur en memoire, remis a zero au redemarrage). Derriere Nginx, l'adresse reelle est lue dans `X-Real-IP` puis `X-Forwarded-For`.
+- `POST /api/auth/login` : 10 requetes par 60 secondes par IP (`RATE_LIMIT_AUTH_MAX_REQUESTS`, `RATE_LIMIT_AUTH_WINDOW_SECONDS`).
+- Autres routes `/api/` : 120 requetes par 60 secondes par IP (`RATE_LIMIT_MAX_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`).
+- Au-dela de la limite : HTTP 429, en-tete `Retry-After` et corps JSON `{"error":"..."}`. `RATE_LIMIT_ENABLED=false` desactive la limitation. Les fichiers statiques ne passent pas par le backend et ne sont pas limites.
+- Upload des photos : `UPLOAD_MAX_FILE_SIZE` (10MB par defaut, `spring.servlet.multipart.max-file-size`) et `UPLOAD_MAX_REQUEST_SIZE` (12MB par defaut, `spring.servlet.multipart.max-request-size`). Un fichier trop grand renvoie HTTP 413 avec `{"error":"Fichier trop volumineux (10 Mo maximum)"}`.
 
 ## Comptes de demonstration
 
