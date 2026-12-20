@@ -1,10 +1,10 @@
-FROM docker.io/library/maven:3.10.3-eclipse-temurin-25 AS build
+FROM maven:3.10.3-eclipse-temurin-25 AS build
 WORKDIR /app
 COPY pom.xml ./
 COPY src ./src
 RUN mvn -B -q -DskipTests package
 
-FROM docker.io/library/eclipse-temurin:25-jre-noble
+FROM eclipse-temurin:25-jre-noble
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \

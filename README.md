@@ -69,42 +69,6 @@ curl -X POST http://localhost:8088/api/auth/login \
   -d '{"email":"syndic@demo.ma","password":"Demo@2026"}'
 ```
 
-## Demarrage local avec Podman (WSL)
-
-Prerequis : WSL avec Podman et `podman-compose` (`dnf install -y podman-compose`). Les images utilisent le prefixe `docker.io/library/` pour eviter les invites de registre de Podman.
-
-```bash
-wsl
-cd /mnt/c/Users/YassineLaouina/Desktop/coproprietaires
-cp -n .env.example .env
-# Generer JWT_SECRET (si openssl n'est pas installe) :
-sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(head -c 48 /dev/urandom | base64 | tr -d '\n')|" .env
-sh scripts/wsl-up.sh
-```
-
-Le WSL de Podman Machine n'execute pas systemd : Podman ne lance pas les healthchecks tout seul. Le script `scripts/wsl-up.sh` lance les healthchecks en boucle pendant le demarrage, puis demarre la pile. Pour un controle manuel :
-
-```bash
-podman healthcheck run coproprietaires_db_1
-podman healthcheck run coproprietaires_backend_1
-```
-
-Verifier :
-
-```bash
-podman-compose ps
-podman ps
-curl -fsS http://localhost:8088/actuator/health
-```
-
-Arreter :
-
-```bash
-podman-compose down
-```
-
-Application : http://localhost:8088. Pour supprimer aussi les donnees locales : `podman-compose down -v`.
-
 ## Envoi des relances (email / SMS)
 
 Chaque relance creee est envoyee reellement si le fournisseur est configure. Chaque tentative est enregistree dans la table `relance_envoi` (destinataire, sujet, contenu, statut `ENVOYE`, `ECHEC`, `NON_CONFIGURE` ou `DESTINATAIRE_ABSENT`, identifiant fournisseur, erreur) et affichee dans le journal des envois de la page Finances.
