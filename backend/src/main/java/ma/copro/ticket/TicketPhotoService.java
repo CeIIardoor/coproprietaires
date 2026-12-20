@@ -25,7 +25,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 /**
  * Stocke les photos des tickets : l'image est re-encodee en JPEG (compression, EXIF retire)
- * et une miniature est generee. Les fichiers sont stockes via FileStorage (local ou R2).
+ * et une miniature est generee. Les fichiers sont stockes localement via FileStorage.
  */
 @Service
 public class TicketPhotoService {

@@ -24,7 +24,8 @@ backend/                 API Spring Boot (Maven)
     dashboard/           Statistiques selon le role
     email/               Envoi des relances par email via Resend (EmailSender, ResendEmailService)
     sms/                 Envoi des relances par SMS via Sent (SmsSender, SentSmsService)
-    storage/             Stockage des fichiers : FileStorage, LocalFileStorage (volume Docker) ou R2FileStorage (Cloudflare R2)
+    storage/             Stockage local des fichiers sur volume Docker (FileStorage, LocalFileStorage)
+    disk/                Surveillance du disque : DiskWatcher (email a 75 %) et DiskGuard (suppression a 95 %)
     config/              Securite, CORS, JWT, comptes et liens de demonstration
   src/main/resources/
     application.yml
@@ -79,10 +80,16 @@ Chaque relance creee est envoyee reellement si le fournisseur est configure. Cha
 
 - Ajout depuis le formulaire de creation ou depuis le detail d'un ticket (`POST /api/tickets/{id}/pieces`, multipart `file`, 10 Mo maximum).
 - Le navigateur reduit et compresse la photo (JPEG, 1600 px max) avant envoi.
-- Le serveur accepte JPEG/PNG, re-encode l'image en JPEG (1600 px max, qualite 0,82), genere une miniature (320 px, qualite 0,72) et stocke les deux fichiers via l'interface `FileStorage`.
-- Stockage local par defaut : volume Docker `uploads-data` (`UPLOAD_DIR=/var/lib/copro/uploads`).
-- Stockage Cloudflare R2 : `STORAGE_TYPE=r2`, `R2_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`. Le bucket reste prive : l'API sert les images avec le jeton. Si une variable R2 manque, le backend refuse de demarrer.
+- Le serveur accepte JPEG/PNG, re-encode l'image en JPEG (1600 px max, qualite 0,82), genere une miniature (320 px, qualite 0,72) et stocke les deux fichiers dans le volume Docker `uploads-data` (`UPLOAD_DIR=/var/lib/copro/uploads`).
 - Le detail du ticket affiche les miniatures ; un clic ouvre l'image en grand. Les images passent par l'API avec le jeton (`GET /api/tickets/{id}/pieces/{pieceId}` et `/thumbnail`).
+
+## Surveillance du disque
+
+La surveillance verifie l'utilisation du disque toutes les 5 minutes (`DISK_CHECK_INTERVAL_MS`, 300000 ms par defaut).
+
+- A 75 % (`DISK_ALERT_PERCENT`), un email d'alerte est envoye a `DISK_ALERT_EMAIL` (`laouinayassine@gmail.com` par defaut) via Resend. L'alerte n'est renvoyee qu'apres une baisse sous le seuil puis un nouveau depassement.
+- A 95 % (`DISK_GUARD_PERCENT`), `DiskGuard` supprime les fichiers les plus anciens du stockage local jusqu'a repasser sous le seuil. Les lignes en base restent en place ; les photos supprimees renvoient 404.
+- `DISK_MONITOR_ENABLED=false` desactive la surveillance.
 
 ## Comptes de demonstration
 
@@ -156,4 +163,4 @@ Le jeton se transmet dans l'en-tete `Authorization: Bearer <jeton>`.
 - Mettre un certificat HTTPS devant Nginx (Let's Encrypt, Certbot ou un reverse proxy existant).
 - Changer `JWT_SECRET`, `POSTGRES_PASSWORD`, ajouter l'origine publique dans `CORS_ALLOWED_ORIGINS` et desactiver `DEMO_SEED`.
 - Renseigner `RESEND_API_KEY` (domaine expediteur verifie) et `SENT_API_KEY` pour les envois reels.
-- Faire des sauvegardes regulieres du volume `pgdata`. En stockage local, sauvegarder aussi `uploads-data` ; en stockage R2, les fichiers sont chez Cloudflare.
+- Faire des sauvegardes regulieres des volumes `pgdata` et `uploads-data`.

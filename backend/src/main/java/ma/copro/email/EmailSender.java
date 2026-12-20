@@ -7,4 +7,6 @@ package ma.copro.email;
 public interface EmailSender {
 
     EmailSendResult sendRelance(RelanceEmail email);
+
+    EmailSendResult sendNotification(String recipientEmail, String subject, String textBody);
 }

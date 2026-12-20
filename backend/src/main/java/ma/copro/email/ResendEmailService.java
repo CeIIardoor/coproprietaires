@@ -17,7 +17,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
- * Envoi des relances par email via l'API Resend (POST /emails), comme dans famonero.
+ * Envoi des emails via l'API Resend (POST /emails), comme dans famonero.
  */
 @Service
 public class ResendEmailService implements EmailSender {
@@ -35,21 +35,32 @@ public class ResendEmailService implements EmailSender {
 
     @Override
     public EmailSendResult sendRelance(RelanceEmail email) {
+        return send(email.recipientEmail(), email.subject(), email.textBody(), email.htmlBody());
+    }
+
+    @Override
+    public EmailSendResult sendNotification(String recipientEmail, String subject, String textBody) {
+        return send(recipientEmail, subject, textBody, null);
+    }
+
+    private EmailSendResult send(String recipientEmail, String subject, String textBody, String htmlBody) {
         if (!properties.enabled()) {
-            log.debug("Email desactive ; relance non envoyee a {}", email.recipientEmail());
+            log.debug("Email desactive ; message non envoye a {}", recipientEmail);
             return EmailSendResult.notSent("disabled");
         }
         if (!properties.configured()) {
-            log.warn("Resend non configure (RESEND_API_KEY/EMAIL_FROM) ; relance non envoyee");
+            log.warn("Resend non configure (RESEND_API_KEY/EMAIL_FROM) ; message non envoye");
             return EmailSendResult.notSent("not_configured");
         }
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("from", properties.from());
-        payload.put("to", List.of(email.recipientEmail()));
-        payload.put("subject", email.subject());
-        payload.put("text", email.textBody());
-        payload.put("html", email.htmlBody());
+        payload.put("to", List.of(recipientEmail));
+        payload.put("subject", subject);
+        payload.put("text", textBody);
+        if (StringUtils.hasText(htmlBody)) {
+            payload.put("html", htmlBody);
+        }
         if (StringUtils.hasText(properties.replyTo())) {
             payload.put("reply_to", properties.replyTo());
         }
@@ -64,14 +75,14 @@ public class ResendEmailService implements EmailSender {
                     .toEntity(new ParameterizedTypeReference<>() {
                     });
             Object id = response.getBody() == null ? null : response.getBody().get("id");
-            log.info("Relance envoyee par email via Resend a {}", email.recipientEmail());
+            log.info("Email envoye via Resend a {}", recipientEmail);
             return EmailSendResult.accepted(id == null ? null : id.toString());
         } catch (RestClientResponseException exception) {
-            log.warn("Resend a refuse la relance email : status={} body={}",
+            log.warn("Resend a refuse l'email : status={} body={}",
                     exception.getStatusCode(), truncate(exception.getResponseBodyAsString()));
             return EmailSendResult.notSent("provider_error");
         } catch (RestClientException exception) {
-            log.warn("Impossible de joindre Resend pour la relance email : {}", exception.getMessage());
+            log.warn("Impossible de joindre Resend pour l'email : {}", exception.getMessage());
             return EmailSendResult.notSent("provider_error");
         }
     }
