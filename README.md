@@ -79,10 +79,10 @@ cd /mnt/c/Users/YassineLaouina/Desktop/coproprietaires
 cp -n .env.example .env
 # Generer JWT_SECRET (si openssl n'est pas installe) :
 sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(head -c 48 /dev/urandom | base64 | tr -d '\n')|" .env
-podman-compose up -d --build
+sh scripts/wsl-up.sh
 ```
 
-Dans WSL, les healthchecks ne se mettent pas a jour seuls. Si `podman-compose ps` affiche `(starting)` pendant plus de 30 secondes ou si `up` reste bloque, lancer dans l'ordre :
+Le WSL de Podman Machine n'execute pas systemd : Podman ne lance pas les healthchecks tout seul. Le script `scripts/wsl-up.sh` lance les healthchecks en boucle pendant le demarrage, puis demarre la pile. Pour un controle manuel :
 
 ```bash
 podman healthcheck run coproprietaires_db_1
