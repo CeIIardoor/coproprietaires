@@ -50,6 +50,9 @@ frontend/                React + TypeScript + Vite, build servi par Nginx
   nginx.conf             Proxy /api vers le backend + fallback SPA (limite 20 Mo)
 docker-compose.yml       db + backend + frontend (volumes pgdata et uploads-data)
 .env.example             Variables d'environnement
+scripts/add-building-cert.sh   Ajoute un sous-domaine au certificat Let's Encrypt (usage manuel)
+scripts/cert-queue-agent.sh    Traite les demandes de certificat deposees par l'administration
+deploy/systemd/          Unites systemd copro-cert-agent.path / .service (hote)
 ```
 
 ## Demarrage avec Docker
@@ -90,8 +93,25 @@ Chaque immeuble a un sous-domaine : `<slug>.<TENANT_BASE_DOMAIN>` (en production
 - Le jeton est stocke par origine dans le navigateur : il faut se connecter sur chaque sous-domaine.
 - `TENANT_BASE_DOMAIN` : domaine principal (defaut `localhost` en local, `coproprietaires.ma` en production).
 - En production : creer l'enregistrement DNS `*.coproprietaires.ma` vers le serveur, ajouter `*.coproprietaires.ma` a Nginx, et ajouter `https://*.coproprietaires.ma` dans `CORS_ALLOWED_ORIGINS`. Le certificat Let's Encrypt couvre les sous-domaines avec la validation HTTP (`certbot certonly --webroot -w /var/www/certbot -d coproprietaires.ma -d almanar.coproprietaires.ma -d annakhil.coproprietaires.ma`).
-- Nouvel immeuble : se connecter sur `admin.coproprietaires.ma`, remplir le formulaire « Nouvel immeuble » (nom, adresse, ville, slug, compte du premier syndic). Le compte syndic est cree et rattache a l'immeuble. L'administration affiche ensuite la commande serveur `sudo scripts/add-building-cert.sh <slug>` : elle ajoute `<slug>.coproprietaires.ma` au certificat Let's Encrypt existant (validation HTTP par webroot), verifie `nginx -t` et recharge Nginx. Le bloc Nginx `*.coproprietaires.ma` couvre deja tous les sous-domaines ; seul l'enregistrement DNS `*.coproprietaires.ma` est necessaire. Si le sous-domaine est deja dans le certificat, le script ne change pas le certificat et recharge seulement Nginx. Le sous-domaine `admin` se certifie de la meme facon : `sudo scripts/add-building-cert.sh admin`.
+- Nouvel immeuble : se connecter sur `admin.coproprietaires.ma`, remplir le formulaire « Nouvel immeuble » (nom, adresse, ville, slug, compte du premier syndic). Le compte syndic est cree et rattache a l'immeuble, et le certificat HTTPS du sous-domaine est ajoute automatiquement (voir la section suivante). Le bloc Nginx `*.coproprietaires.ma` couvre deja tous les sous-domaines ; seul l'enregistrement DNS `*.coproprietaires.ma` est necessaire.
 - Demandes d'abonnement : le formulaire de la page d'accueil enregistre une demande (`POST /api/public/demandes`, uniquement sur le domaine principal). L'administration liste les demandes et permet de les marquer « traitee ».
+
+## Certificat automatique des nouveaux immeubles
+
+- Quand l'administration cree un immeuble, le backend depose `<slug>.req` dans `/var/lib/copro/cert-queue` (dossier partage avec l'hote via `CERT_QUEUE_HOST_DIR`, en production `/home/ubuntu/cert-queue`). Il attend ensuite `<slug>.result` pendant `CERT_TIMEOUT_SECONDS` (90 s par defaut).
+- Sur l'hote, l'unite systemd `copro-cert-agent.path` surveille le dossier et lance `copro-cert-agent.service`, qui execute `scripts/cert-queue-agent.sh`. Le script lance `scripts/add-building-cert.sh <slug>`, qui ajoute `<slug>.coproprietaires.ma` au certificat Let's Encrypt existant (validation HTTP par webroot), verifie `nginx -t` et recharge Nginx, puis ecrit `OK` ou `ERROR: ...` dans `<slug>.result`. La page d'administration affiche le resultat.
+- En cas d'echec, l'immeuble reste cree ; l'administration affiche l'erreur et la commande manuelle `sudo scripts/add-building-cert.sh <slug>`. Le script reste utilisable a la main a tout moment.
+- Installation sur le serveur :
+
+```bash
+mkdir -p /home/ubuntu/cert-queue && sudo chown 1001:1001 /home/ubuntu/cert-queue
+sudo cp deploy/systemd/copro-cert-agent.service deploy/systemd/copro-cert-agent.path /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now copro-cert-agent.path
+```
+
+- `.env` de production : `CERT_QUEUE_HOST_DIR=/home/ubuntu/cert-queue`. Le dossier doit etre accessible en ecriture par l'utilisateur du conteneur backend (uid 1001, `app`) et par root pour l'agent.
+- Le sous-domaine `admin` se certifie avec le script : `sudo scripts/add-building-cert.sh admin`.
 
 ## Envoi des relances (email / SMS)
 
@@ -204,5 +224,6 @@ Le jeton se transmet dans l'en-tete `Authorization: Bearer <jeton>`.
 - Mettre un certificat HTTPS devant Nginx (Let's Encrypt, Certbot ou un reverse proxy existant).
 - Changer `JWT_SECRET`, `POSTGRES_PASSWORD`, ajouter les origines publiques dans `CORS_ALLOWED_ORIGINS` (`https://coproprietaires.ma,https://*.coproprietaires.ma`), definir `TENANT_BASE_DOMAIN=coproprietaires.ma` et desactiver `DEMO_SEED`.
 - Definir `ADMIN_EMAIL` et `ADMIN_PASSWORD` pour le compte administrateur de `admin.coproprietaires.ma`, et ajouter le sous-domaine admin au certificat : `sudo scripts/add-building-cert.sh admin`.
+- Installer l'agent de certificat sur l'hote (`CERT_QUEUE_HOST_DIR=/home/ubuntu/cert-queue`, unites systemd `copro-cert-agent.path` et `.service`), voir « Certificat automatique des nouveaux immeubles ».
 - Renseigner `RESEND_API_KEY` (domaine expediteur verifie) et `SENT_API_KEY` pour les envois reels.
 - Faire des sauvegardes regulieres des volumes `pgdata` et `uploads-data`.

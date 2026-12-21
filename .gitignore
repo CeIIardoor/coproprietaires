@@ -9,6 +9,9 @@ backend/target/
 frontend/node_modules/
 frontend/dist/
 
+# File locale des demandes de certificat (developpement)
+cert-queue/
+
 # Outils et systeme
 .idea/
 .vscode/

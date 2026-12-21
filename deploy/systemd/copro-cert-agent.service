@@ -1,0 +1,9 @@
+[Unit]
+Description=Traite les demandes de certificat des nouveaux immeubles
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=CERT_QUEUE_DIR=/home/ubuntu/cert-queue
+ExecStart=/bin/bash /home/ubuntu/coproprietaires/scripts/cert-queue-agent.sh
+TimeoutStartSec=600

@@ -43,6 +43,9 @@ app:
   admin:
     email: ${ADMIN_EMAIL:}
     password: ${ADMIN_PASSWORD:}
+  cert-queue:
+    dir: ${CERT_QUEUE_DIR:/var/lib/copro/cert-queue}
+    timeout-seconds: ${CERT_TIMEOUT_SECONDS:90}
   seed:
     enabled: ${DEMO_SEED:true}
     password: ${DEMO_PASSWORD:Demo@2026}

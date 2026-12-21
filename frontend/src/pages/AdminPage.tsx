@@ -241,15 +241,24 @@ function AdminDashboard({ user }: { user: User }) {
             </div>
           </form>
           {created ? (
-            <div className="success admin-created">
+            <div className={`admin-created ${created.certOk ? 'success' : 'error'}`}>
               <p>{t('admin.created', { nom: created.nom, slug: created.slug })}</p>
               <p>
                 <a href={subdomainUrl(created.slug)} target="_blank" rel="noreferrer">
                   {subdomainUrl(created.slug)}
                 </a>
               </p>
-              <p className="small">{t('admin.certHint')}</p>
-              <code className="admin-command">{created.certCommand}</code>
+              <p>
+                {created.certOk
+                  ? t('admin.certOk')
+                  : t('admin.certFailed', { message: created.certMessage ?? '' })}
+              </p>
+              {!created.certOk ? (
+                <>
+                  <p className="small">{t('admin.certHint')}</p>
+                  <code className="admin-command">{created.certCommand}</code>
+                </>
+              ) : null}
             </div>
           ) : null}
         </section>

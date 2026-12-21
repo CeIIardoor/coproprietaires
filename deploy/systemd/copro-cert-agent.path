@@ -1,0 +1,9 @@
+[Unit]
+Description=Surveille les demandes de certificat des nouveaux immeubles
+
+[Path]
+DirectoryNotEmpty=/home/ubuntu/cert-queue
+Unit=copro-cert-agent.service
+
+[Install]
+WantedBy=multi-user.target

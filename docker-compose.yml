@@ -29,6 +29,8 @@ services:
       TENANT_BASE_DOMAIN: ${TENANT_BASE_DOMAIN:-localhost}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      CERT_QUEUE_DIR: /var/lib/copro/cert-queue
+      CERT_TIMEOUT_SECONDS: ${CERT_TIMEOUT_SECONDS:-90}
       DEMO_SEED: ${DEMO_SEED:-true}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-Demo@2026}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
@@ -56,6 +58,7 @@ services:
       SMS_SANDBOX: ${SMS_SANDBOX:-false}
     volumes:
       - uploads-data:/var/lib/copro/uploads
+      - ${CERT_QUEUE_HOST_DIR:-./cert-queue}:/var/lib/copro/cert-queue
     depends_on:
       db:
         condition: service_healthy

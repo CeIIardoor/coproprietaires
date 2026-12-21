@@ -44,6 +44,8 @@ export interface CreatedBuilding {
   slug: string
   syndicEmail: string
   certCommand: string
+  certOk: boolean
+  certMessage: string | null
 }
 
 export interface DemandeAbonnement {

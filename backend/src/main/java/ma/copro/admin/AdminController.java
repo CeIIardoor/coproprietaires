@@ -41,11 +41,14 @@ public class AdminController {
     private final JdbcClient jdbc;
     private final PasswordEncoder passwordEncoder;
     private final TenantService tenantService;
+    private final CertificatService certificatService;
 
-    public AdminController(JdbcClient jdbc, PasswordEncoder passwordEncoder, TenantService tenantService) {
+    public AdminController(JdbcClient jdbc, PasswordEncoder passwordEncoder, TenantService tenantService,
+                           CertificatService certificatService) {
         this.jdbc = jdbc;
         this.passwordEncoder = passwordEncoder;
         this.tenantService = tenantService;
+        this.certificatService = certificatService;
     }
 
     @GetMapping("/immeubles")
@@ -131,8 +134,9 @@ public class AdminController {
                 .param("phone", body.syndicPhone() == null ? "" : body.syndicPhone().trim())
                 .param("immeuble", buildingId.toString())
                 .update();
+        CertificatService.CertificatResult cert = certificatService.request(slug);
         return ResponseEntity.status(HttpStatus.CREATED).body(new CreatedBuildingView(buildingId, nom, slug, email,
-                "sudo scripts/add-building-cert.sh " + slug));
+                "sudo scripts/add-building-cert.sh " + slug, cert.ok(), cert.message()));
     }
 
     @GetMapping("/demandes")
@@ -216,7 +220,8 @@ public class AdminController {
             @Size(min = 8, message = "Le mot de passe doit contenir au moins 8 caracteres") String syndicPassword) {
     }
 
-    public record CreatedBuildingView(UUID id, String nom, String slug, String syndicEmail, String certCommand) {
+    public record CreatedBuildingView(UUID id, String nom, String slug, String syndicEmail, String certCommand,
+                                      boolean certOk, String certMessage) {
     }
 
     public record DemandeAdminView(UUID id, String agence, String contactNom, String email, String telephone,

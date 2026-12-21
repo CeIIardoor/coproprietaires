@@ -10,7 +10,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 1001 --create-home app \
-    && mkdir -p /var/lib/copro/uploads \
+    && mkdir -p /var/lib/copro/uploads /var/lib/copro/cert-queue \
     && chown -R app:app /var/lib/copro
 COPY --from=build /app/target/copro-backend-*.jar /app/app.jar
 USER app
