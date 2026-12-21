@@ -23,6 +23,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -49,9 +51,9 @@ public class FinanceController {
     }
 
     @GetMapping("/summary")
-    public Summary summary(@RequestParam(required = false) UUID immeubleId) {
-        boolean f = immeubleId != null;
-        String pid = f ? immeubleId.toString() : null;
+    public Summary summary(@RequestParam(required = false) UUID immeubleId, @AuthenticationPrincipal Jwt jwt) {
+        boolean f = true;
+        String pid = jwt.getClaimAsString("immeuble");
 
         BigDecimal ouverture = scalar(
                 "select coalesce(sum(solde_ouverture), 0) from immeuble" + (f ? " where id = cast(:id as uuid)" : ""),
@@ -90,9 +92,9 @@ public class FinanceController {
     }
 
     @GetMapping("/appels-fonds")
-    public List<AppelView> appels(@RequestParam(required = false) UUID immeubleId) {
-        boolean f = immeubleId != null;
-        String pid = f ? immeubleId.toString() : null;
+    public List<AppelView> appels(@RequestParam(required = false) UUID immeubleId, @AuthenticationPrincipal Jwt jwt) {
+        boolean f = true;
+        String pid = jwt.getClaimAsString("immeuble");
 
         JdbcClient.StatementSpec spec = jdbc.sql(
                 "select a.id, a.immeuble_id, i.nom as immeuble_nom, a.libelle, a.type, a.montant_total, "
@@ -178,7 +180,8 @@ public class FinanceController {
 
     @PostMapping("/appels-fonds/{appelId}/lignes/{ligneId}/paiements")
     public ResponseEntity<?> encaisser(@PathVariable UUID appelId, @PathVariable UUID ligneId,
-                                       @Valid @RequestBody PaiementRequest request) {
+                                       @Valid @RequestBody PaiementRequest request,
+                                       @AuthenticationPrincipal Jwt jwt) {
         if (!MODES_PAIEMENT.contains(request.mode())) {
             return bad("Mode de paiement invalide");
         }
@@ -186,9 +189,11 @@ public class FinanceController {
                         + " coalesce((select sum(p.montant) from paiement p where p.ligne_id = l.id), 0) as paye,"
                         + " a.date_limite"
                         + " from appel_fonds_ligne l join appel_fonds a on a.id = l.appel_fonds_id"
-                        + " where l.id = cast(:ligneId as uuid) and l.appel_fonds_id = cast(:appelId as uuid)")
+                        + " where l.id = cast(:ligneId as uuid) and l.appel_fonds_id = cast(:appelId as uuid)"
+                        + " and a.immeuble_id = cast(:immeuble as uuid)")
                 .param("ligneId", ligneId.toString())
                 .param("appelId", appelId.toString())
+                .param("immeuble", jwt.getClaimAsString("immeuble"))
                 .query((rs, n) -> new LigneSolde(rs.getBigDecimal("montant"), rs.getBigDecimal("paye"),
                         rs.getObject("date_limite", LocalDate.class)))
                 .optional().orElse(null);
@@ -217,7 +222,8 @@ public class FinanceController {
 
     @PostMapping("/appels-fonds/{appelId}/lignes/{ligneId}/relances")
     public ResponseEntity<?> relancer(@PathVariable UUID appelId, @PathVariable UUID ligneId,
-                                      @Valid @RequestBody RelanceRequest request) {
+                                      @Valid @RequestBody RelanceRequest request,
+                                      @AuthenticationPrincipal Jwt jwt) {
         if (!CANAUX.contains(request.canal())) {
             return bad("Canal de relance invalide");
         }
@@ -225,9 +231,11 @@ public class FinanceController {
                         + " coalesce((select sum(p.montant) from paiement p where p.ligne_id = l.id), 0) as paye,"
                         + " a.date_limite"
                         + " from appel_fonds_ligne l join appel_fonds a on a.id = l.appel_fonds_id"
-                        + " where l.id = cast(:ligneId as uuid) and l.appel_fonds_id = cast(:appelId as uuid)")
+                        + " where l.id = cast(:ligneId as uuid) and l.appel_fonds_id = cast(:appelId as uuid)"
+                        + " and a.immeuble_id = cast(:immeuble as uuid)")
                 .param("ligneId", ligneId.toString())
                 .param("appelId", appelId.toString())
+                .param("immeuble", jwt.getClaimAsString("immeuble"))
                 .query((rs, n) -> new LigneSolde(rs.getBigDecimal("montant"), rs.getBigDecimal("paye"),
                         rs.getObject("date_limite", LocalDate.class)))
                 .optional().orElse(null);
@@ -257,8 +265,10 @@ public class FinanceController {
     }
 
     @GetMapping("/journal-envois")
-    public List<JournalEnvoiView> journalEnvois(@RequestParam(required = false) UUID immeubleId) {
-        boolean f = immeubleId != null;
+    public List<JournalEnvoiView> journalEnvois(@RequestParam(required = false) UUID immeubleId,
+                                                @AuthenticationPrincipal Jwt jwt) {
+        boolean f = true;
+        String pid = jwt.getClaimAsString("immeuble");
         JdbcClient.StatementSpec spec = jdbc.sql("""
                 select e.id, e.relance_id, r.niveau, e.canal, e.fournisseur, e.destinataire, e.sujet, e.contenu,
                        e.statut, e.fournisseur_message_id, e.erreur, e.created_at,
@@ -275,7 +285,7 @@ public class FinanceController {
                 join lot on lot.id = l.lot_id
                 """ + (f ? " where a.immeuble_id = cast(:id as uuid)" : "") + " order by e.created_at desc limit 100");
         if (f) {
-            spec = spec.param("id", immeubleId.toString());
+            spec = spec.param("id", pid);
         }
         return spec.query((rs, n) -> {
             OffsetDateTime created = rs.getObject("created_at", OffsetDateTime.class);
@@ -300,9 +310,13 @@ public class FinanceController {
     }
 
     @PostMapping("/appels-fonds")
-    public ResponseEntity<?> creerAppel(@Valid @RequestBody NouvelAppelRequest request) {
+    public ResponseEntity<?> creerAppel(@Valid @RequestBody NouvelAppelRequest request,
+                                        @AuthenticationPrincipal Jwt jwt) {
         if (!TYPES_APPEL.contains(request.type())) {
             return bad("Type d'appel invalide");
+        }
+        if (!request.immeubleId().toString().equals(jwt.getClaimAsString("immeuble"))) {
+            return bad("Immeuble introuvable");
         }
         if (request.dateLimite().isBefore(LocalDate.now())) {
             return bad("La date limite doit etre aujourd'hui ou plus tard");

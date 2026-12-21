@@ -37,6 +37,9 @@ public class UserEntity {
     @Column(nullable = false, length = 20)
     private Role role;
 
+    @Column(name = "immeuble_id")
+    private UUID immeubleId;
+
     @Column(nullable = false)
     private boolean enabled = true;
 
@@ -95,6 +98,14 @@ public class UserEntity {
 
     public void setRole(Role role) {
         this.role = role;
+    }
+
+    public UUID getImmeubleId() {
+        return immeubleId;
+    }
+
+    public void setImmeubleId(UUID immeubleId) {
+        this.immeubleId = immeubleId;
     }
 
     public boolean isEnabled() {

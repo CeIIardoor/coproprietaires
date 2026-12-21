@@ -4,9 +4,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import ma.copro.tenant.TenantService;
 import ma.copro.user.Role;
 import ma.copro.user.UserEntity;
 import ma.copro.user.UserRepository;
@@ -28,15 +30,18 @@ public class AuthController {
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final TenantService tenantService;
 
-    public AuthController(UserRepository users, PasswordEncoder passwordEncoder, JwtService jwtService) {
+    public AuthController(UserRepository users, PasswordEncoder passwordEncoder, JwtService jwtService,
+                          TenantService tenantService) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.tenantService = tenantService;
     }
 
     @PostMapping("/login")
-    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request) {
+    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
         Optional<UserEntity> found = users.findByEmailIgnoreCase(request.email().trim());
         if (found.isEmpty() || !found.get().isEnabled()
                 || !passwordEncoder.matches(request.password(), found.get().getPasswordHash())) {
@@ -44,6 +49,15 @@ public class AuthController {
                     .body(Map.of("error", "Email ou mot de passe incorrect"));
         }
         UserEntity user = found.get();
+        TenantService.TenantBuilding building = tenantService.resolve(httpRequest).orElse(null);
+        if (building == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("error", "Immeuble introuvable pour cette adresse"));
+        }
+        if (user.getImmeubleId() == null || !building.id().equals(user.getImmeubleId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "Ce compte n'appartient pas a cet immeuble"));
+        }
         JwtService.IssuedToken issued = jwtService.issue(user);
         return ResponseEntity.ok(new LoginResponse(issued.token(), "Bearer", issued.expiresInSeconds(),
                 UserMe.from(user)));
@@ -62,10 +76,11 @@ public class AuthController {
             @NotBlank(message = "Le mot de passe est obligatoire") String password) {
     }
 
-    public record UserMe(UUID id, String email, String fullName, String phone, Role role) {
+    public record UserMe(UUID id, String email, String fullName, String phone, Role role, UUID immeubleId) {
 
         static UserMe from(UserEntity user) {
-            return new UserMe(user.getId(), user.getEmail(), user.getFullName(), user.getPhone(), user.getRole());
+            return new UserMe(user.getId(), user.getEmail(), user.getFullName(), user.getPhone(), user.getRole(),
+                    user.getImmeubleId());
         }
     }
 

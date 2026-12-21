@@ -8,6 +8,8 @@ import java.util.UUID;
 import ma.copro.common.Names;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,7 +26,7 @@ public class ImmeubleController {
     }
 
     @GetMapping
-    public List<ImmeubleSummary> list() {
+    public List<ImmeubleSummary> list(@AuthenticationPrincipal Jwt jwt) {
         return jdbc.sql("""
                 select i.id, i.nom, i.adresse, i.ville, i.nb_lots, i.nb_tantiemes,
                        (select count(*) from lot l where l.immeuble_id = i.id) as lots_reels,
@@ -37,8 +39,10 @@ public class ImmeubleController {
                           from appel_fonds_ligne l join appel_fonds a on a.id = l.appel_fonds_id
                          where a.immeuble_id = i.id and a.statut = 'EMIS') as creances
                 from immeuble i
+                where i.id = cast(:id as uuid)
                 order by i.nom
                 """)
+                .param("id", jwt.getClaimAsString("immeuble"))
                 .query((rs, n) -> new ImmeubleSummary(
                         rs.getObject("id", UUID.class),
                         rs.getString("nom"),
@@ -55,7 +59,10 @@ public class ImmeubleController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> detail(@PathVariable UUID id) {
+    public ResponseEntity<?> detail(@PathVariable UUID id, @AuthenticationPrincipal Jwt jwt) {
+        if (!id.toString().equals(jwt.getClaimAsString("immeuble"))) {
+            return ResponseEntity.status(404).body(Map.of("error", "Immeuble introuvable"));
+        }
         ImmeubleHeader header = jdbc.sql("""
                 select i.id, i.nom, i.adresse, i.ville, i.nb_lots, i.nb_tantiemes,
                        (select coalesce(sum(l.tantiemes), 0) from lot l where l.immeuble_id = i.id) as tantiemes_reels

@@ -1,6 +1,7 @@
 package ma.copro.config;
 
 import java.util.List;
+import java.util.UUID;
 
 import ma.copro.user.Role;
 import ma.copro.user.UserEntity;
@@ -14,8 +15,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 /**
- * Cree un compte de demonstration par role si la table est vide pour ce role.
- * Desactivable avec DEMO_SEED=false.
+ * Cree les comptes de demonstration par immeuble si la table est vide pour ce role.
+ * Chaque compte appartient a un seul immeuble. Desactivable avec DEMO_SEED=false.
  */
 @Component
 public class DemoDataSeeder implements ApplicationRunner {
@@ -40,24 +41,55 @@ public class DemoDataSeeder implements ApplicationRunner {
         if (!properties.enabled() || properties.password() == null || properties.password().isBlank()) {
             return;
         }
-        List<DemoAccount> accounts = List.of(
-                new DemoAccount("syndic@demo.ma", "Syndic Demo", "0600000001", Role.SYNDIC),
-                new DemoAccount("coproprietaire@demo.ma", "Coproprietaire Demo", "0600000002", Role.COPROPRIETAIRE),
-                new DemoAccount("prestataire@demo.ma", "Prestataire Demo", "0600000003", Role.PRESTATAIRE));
-        for (DemoAccount account : accounts) {
-            if (users.existsByEmailIgnoreCase(account.email())) {
-                continue;
+        List<Building> buildings = jdbc.sql("select id, slug from immeuble order by slug")
+                .query((rs, n) -> new Building(rs.getObject("id", UUID.class), rs.getString("slug")))
+                .list();
+        if (!buildings.isEmpty()) {
+            Building first = buildings.stream()
+                    .filter(building -> "almanar".equals(building.slug()))
+                    .findFirst()
+                    .orElse(buildings.get(0));
+            UUID coproBuilding = jdbc.sql("""
+                            select l.immeuble_id
+                            from coproprietaire c
+                            join proprietaire_lot pl on pl.coproprietaire_id = c.id
+                            join lot l on l.id = pl.lot_id
+                            where lower(c.email) = lower(:email)
+                            order by pl.date_debut desc
+                            limit 1
+                            """)
+                    .param("email", "coproprietaire@demo.ma")
+                    .query(UUID.class)
+                    .optional()
+                    .orElse(first.id());
+            ensureAccount("syndic@demo.ma", "Syndic Demo", "0600000001", Role.SYNDIC, first.id());
+            ensureAccount("coproprietaire@demo.ma", "Coproprietaire Demo", "0600000002", Role.COPROPRIETAIRE,
+                    coproBuilding);
+            ensureAccount("prestataire@demo.ma", "Prestataire Demo", "0600000003", Role.PRESTATAIRE, first.id());
+            for (Building building : buildings) {
+                if (building.id().equals(first.id())) {
+                    continue;
+                }
+                ensureAccount("syndic." + building.slug() + "@demo.ma", "Syndic Demo " + building.slug(),
+                        "0600000001", Role.SYNDIC, building.id());
             }
-            UserEntity user = new UserEntity();
-            user.setEmail(account.email());
-            user.setFullName(account.fullName());
-            user.setPhone(account.phone());
-            user.setRole(account.role());
-            user.setPasswordHash(passwordEncoder.encode(properties.password()));
-            users.save(user);
-            log.info("Compte de demonstration cree : {} ({})", account.email(), account.role());
         }
         linkDemoData();
+    }
+
+    private void ensureAccount(String email, String fullName, String phone, Role role, UUID immeubleId) {
+        if (users.existsByEmailIgnoreCase(email)) {
+            return;
+        }
+        UserEntity user = new UserEntity();
+        user.setEmail(email);
+        user.setFullName(fullName);
+        user.setPhone(phone);
+        user.setRole(role);
+        user.setImmeubleId(immeubleId);
+        user.setPasswordHash(passwordEncoder.encode(properties.password()));
+        users.save(user);
+        log.info("Compte de demonstration cree : {} ({})", email, role);
     }
 
     /** Relie les donnees de demonstration (V5) aux comptes de demonstration quand ils existent. */
@@ -80,6 +112,6 @@ public class DemoDataSeeder implements ApplicationRunner {
                 .update();
     }
 
-    private record DemoAccount(String email, String fullName, String phone, Role role) {
+    private record Building(UUID id, String slug) {
     }
 }

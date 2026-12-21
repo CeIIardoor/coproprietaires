@@ -278,7 +278,7 @@ export function TicketsPage() {
             type="button"
             className="btn btn-primary"
             onClick={() => {
-              setCImmeuble('')
+              setCImmeuble(immeubles[0]?.id ?? '')
               setCLot('')
               setCError(null)
               setCPhotos([])

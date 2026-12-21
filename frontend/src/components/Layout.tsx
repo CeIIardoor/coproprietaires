@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useI18n } from '../i18n/I18nContext'
+import { useTenant } from '../tenant/TenantContext'
 import { LanguageSwitch } from './LanguageSwitch'
 import type { Role } from '../types'
 
@@ -23,6 +24,7 @@ const NAV_ITEMS: NavItem[] = [
 
 export function Layout() {
   const { user, logout } = useAuth()
+  const tenant = useTenant()
   const { t } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
@@ -49,7 +51,9 @@ export function Layout() {
       <aside className={`sidebar${menuOpen ? ' open' : ''}`}>
         <div className="brand brand-light">
           <span className="brand-mark">C</span>
-          <span className="brand-name">Copro</span>
+          <span className="brand-name" title={tenant.nom ?? undefined}>
+            {tenant.nom}
+          </span>
         </div>
         <nav className="nav">
           {items.map((item) => (

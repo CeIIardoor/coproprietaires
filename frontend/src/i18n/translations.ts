@@ -261,6 +261,13 @@ const fr: Record<string, string> = {
   'users.name': 'Nom',
   'users.roleCol': 'Role',
   'unit.ko': 'Ko',
+  'apex.subtitle': 'Choisissez votre immeuble.',
+  'apex.open': 'Ouvrir',
+  'apex.noBuildings': "Aucun immeuble n'est configure.",
+  'tenant.notFound': 'Immeuble introuvable.',
+  'tenant.notFoundHint': "Verifiez l'adresse ou revenez a la liste des immeubles.",
+  'tenant.backToList': 'Voir les immeubles',
+  'login.wrongBuilding': "Ce compte n'appartient pas a cet immeuble.",
 }
 
 const en: Record<string, string> = {
@@ -524,6 +531,13 @@ const en: Record<string, string> = {
   'users.name': 'Name',
   'users.roleCol': 'Role',
   'unit.ko': 'KB',
+  'apex.subtitle': 'Choose your building.',
+  'apex.open': 'Open',
+  'apex.noBuildings': 'No building is configured yet.',
+  'tenant.notFound': 'Building not found.',
+  'tenant.notFoundHint': 'Check the address or go back to the list of buildings.',
+  'tenant.backToList': 'View buildings',
+  'login.wrongBuilding': 'This account does not belong to this building.',
 }
 
 export const translations: Record<Lang, Record<string, string>> = { fr, en }

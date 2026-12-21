@@ -28,6 +28,7 @@ backend/                 API Spring Boot (Maven)
     disk/                Surveillance du disque : DiskWatcher (email a 75 %) et DiskGuard (suppression a 95 %)
     ratelimit/           Limitation des requetes /api par adresse IP (RateLimitFilter)
     config/              Securite, CORS, JWT, comptes et liens de demonstration
+    tenant/              Sous-domaines par immeuble (TenantService) et routes publiques
   src/main/resources/
     application.yml
     db/migration/        Migrations Flyway
@@ -37,6 +38,7 @@ backend/                 API Spring Boot (Maven)
       V4__tickets_documents.sql      document, ticket, ticket_piece_jointe, ticket_historique
       V5__seed_demo.sql              donnees de demonstration
       V6__photos_tickets_journal_relances.sql  colonnes photo, table relance_envoi
+      V7__multi_tenant.sql          slug des immeubles, immeuble_id des comptes
 frontend/                React + TypeScript + Vite, build servi par Nginx
   src/api/client.ts      Client API (JSON, upload multipart, images authentifiees)
   src/image.ts           Compression des photos dans le navigateur (canvas, JPEG)
@@ -58,7 +60,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Application : http://localhost:8088 (ou le port defini par `HTTP_PORT`).
+Application : http://localhost:8088 (ou le port defini par `HTTP_PORT`). En local, chaque immeuble est aussi servi sur son sous-domaine : http://almanar.localhost:8088 et http://annakhil.localhost:8088 ; http://localhost:8088 affiche la liste des immeubles.
 
 Sur cette machine, Docker tourne dans WSL. Depuis PowerShell, utiliser `wsl --cd /mnt/c/Users/YassineLaouina/Desktop/coproprietaires docker compose down -v`.
 
@@ -70,6 +72,19 @@ curl -X POST http://localhost:8088/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"syndic@demo.ma","password":"Demo@2026"}'
 ```
+
+## Sous-domaines par immeuble
+
+Chaque immeuble a un sous-domaine : `<slug>.<TENANT_BASE_DOMAIN>` (en production `almanar.coproprietaires.ma`, `annakhil.coproprietaires.ma`). Le domaine principal affiche la liste publique des immeubles.
+
+- Le `slug` est stocke dans `immeuble.slug` (minuscules, chiffres et tirets, unique). La migration V7 a mis `almanar` et `annakhil` pour les immeubles de demonstration.
+- Chaque compte appartient a un seul immeuble (`app_user.immeuble_id`). La connexion verifie que l'immeuble du sous-domaine correspond au compte.
+- Le jeton JWT contient l'immeuble (`immeuble`) ; toutes les API (tableau de bord, immeubles, finances, tickets, documents, utilisateurs) filtrent sur cet immeuble. Un utilisateur ne peut pas lire ni modifier les donnees d'un autre immeuble, meme en changeant l'URL ou l'appel API.
+- Les comptes crees par le syndic sont rattaches a son immeuble. Un compte ne peut pas appartenir a deux immeubles.
+- Le jeton est stocke par origine dans le navigateur : il faut se connecter sur chaque sous-domaine.
+- `TENANT_BASE_DOMAIN` : domaine principal (defaut `localhost` en local, `coproprietaires.ma` en production).
+- En production : creer l'enregistrement DNS `*.coproprietaires.ma` vers le serveur, ajouter `*.coproprietaires.ma` a Nginx, et ajouter `https://*.coproprietaires.ma` dans `CORS_ALLOWED_ORIGINS`. Le certificat Let's Encrypt couvre les sous-domaines avec la validation HTTP (`certbot certonly --webroot -w /var/www/certbot -d coproprietaires.ma -d almanar.coproprietaires.ma -d annakhil.coproprietaires.ma`).
+- Nouvel immeuble : ajouter le `slug`, puis etendre le certificat avec `certbot` pour le nouveau sous-domaine.
 
 ## Envoi des relances (email / SMS)
 
@@ -104,13 +119,14 @@ La surveillance verifie l'utilisation du disque toutes les 5 minutes (`DISK_CHEC
 
 ## Comptes de demonstration
 
-Crees au demarrage par `DemoDataSeeder` (desactivable avec `DEMO_SEED=false`). Mot de passe commun : `DEMO_PASSWORD` (`Demo@2026` par defaut).
+Crees au demarrage par `DemoDataSeeder` (desactivable avec `DEMO_SEED=false`). Mot de passe commun : `DEMO_PASSWORD` (`Demo@2026` par defaut). Chaque compte appartient a l'immeuble indique ; les comptes de demonstration de l'immeuble sont proposes sur la page de connexion de son sous-domaine.
 
-| Email | Role |
-|---|---|
-| syndic@demo.ma | SYNDIC |
-| coproprietaire@demo.ma | COPROPRIETAIRE |
-| prestataire@demo.ma | PRESTATAIRE |
+| Email | Role | Immeuble |
+|---|---|---|
+| syndic@demo.ma | SYNDIC | almanar |
+| coproprietaire@demo.ma | COPROPRIETAIRE | almanar |
+| prestataire@demo.ma | PRESTATAIRE | almanar |
+| syndic.annakhil@demo.ma | SYNDIC | annakhil |
 
 ## Donnees de demonstration
 
@@ -120,6 +136,8 @@ Deux immeubles : Residence Al Manar (Casablanca, 10 lots, 1000 tantiemes) et Res
 
 | Methode | Chemin | Acces | Description |
 |---|---|---|---|
+| GET | `/api/public/tenant` | public | Immeuble du sous-domaine (`apex: true` sur le domaine principal) |
+| GET | `/api/public/immeubles` | public | Liste publique des immeubles (slug, nom, ville) |
 | POST | `/api/auth/login` | public | Connexion, renvoie un jeton JWT |
 | GET | `/api/auth/me` | authentifie | Profil de l'utilisateur connecte |
 | GET | `/api/dashboard` | authentifie | Statistiques selon le role |
@@ -172,6 +190,6 @@ Le jeton se transmet dans l'en-tete `Authorization: Bearer <jeton>`.
 ## Production
 
 - Mettre un certificat HTTPS devant Nginx (Let's Encrypt, Certbot ou un reverse proxy existant).
-- Changer `JWT_SECRET`, `POSTGRES_PASSWORD`, ajouter l'origine publique dans `CORS_ALLOWED_ORIGINS` et desactiver `DEMO_SEED`.
+- Changer `JWT_SECRET`, `POSTGRES_PASSWORD`, ajouter les origines publiques dans `CORS_ALLOWED_ORIGINS` (`https://coproprietaires.ma,https://*.coproprietaires.ma`), definir `TENANT_BASE_DOMAIN=coproprietaires.ma` et desactiver `DEMO_SEED`.
 - Renseigner `RESEND_API_KEY` (domaine expediteur verifie) et `SENT_API_KEY` pour les envois reels.
 - Faire des sauvegardes regulieres des volumes `pgdata` et `uploads-data`.

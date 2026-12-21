@@ -4,12 +4,12 @@ import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useI18n } from '../i18n/I18nContext'
 import { LanguageSwitch } from '../components/LanguageSwitch'
-
-const DEMO_ACCOUNTS = ['syndic@demo.ma', 'coproprietaire@demo.ma', 'prestataire@demo.ma']
+import { useTenant } from '../tenant/TenantContext'
 
 export function LoginPage() {
   const { user, loading, login } = useAuth()
   const { t } = useI18n()
+  const tenant = useTenant()
   const navigate = useNavigate()
   const location = useLocation()
   const [email, setEmail] = useState('')
@@ -33,6 +33,8 @@ export function LoginPage() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setError(t('login.error'))
+      } else if (err instanceof ApiError && err.status === 403) {
+        setError(t('login.wrongBuilding'))
       } else if (err instanceof ApiError && err.status === 0) {
         setError(t('common.errorNetwork'))
       } else {
@@ -50,7 +52,7 @@ export function LoginPage() {
           <div className="brand">
             <span className="brand-mark">C</span>
             <div>
-              <h1>{t('app.name')}</h1>
+              <h1>{tenant.nom}</h1>
               <p className="muted">{t('app.tagline')}</p>
             </div>
           </div>
@@ -86,18 +88,20 @@ export function LoginPage() {
           </button>
         </form>
 
-        <div className="demo-accounts">
-          <p className="muted">{t('login.demoTitle')}</p>
-          <ul>
-            {DEMO_ACCOUNTS.map((account) => (
-              <li key={account}>
-                <button type="button" className="link" onClick={() => setEmail(account)}>
-                  {account}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        {tenant.demoAccounts.length > 0 ? (
+          <div className="demo-accounts">
+            <p className="muted">{t('login.demoTitle')}</p>
+            <ul>
+              {tenant.demoAccounts.map((account) => (
+                <li key={account}>
+                  <button type="button" className="link" onClick={() => setEmail(account)}>
+                    {account}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
     </div>
   )

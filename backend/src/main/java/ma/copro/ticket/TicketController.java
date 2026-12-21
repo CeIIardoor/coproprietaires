@@ -86,9 +86,11 @@ public class TicketController {
     public List<TicketView> list(@AuthenticationPrincipal Jwt jwt) {
         boolean onlyAssigned = "PRESTATAIRE".equals(jwt.getClaimAsString("role"));
         JdbcClient.StatementSpec spec = jdbc.sql(SELECT_BASE
-                + (onlyAssigned ? " where t.assigne_a = cast(:userId as uuid)" : "")
+                + " where t.immeuble_id = cast(:immeuble as uuid)"
+                + (onlyAssigned ? " and t.assigne_a = cast(:userId as uuid)" : "")
                 + " order by case t.priorite when 'URGENTE' then 0 when 'HAUTE' then 1 when 'NORMALE' then 2 else 3 end,"
-                + " t.date_creation desc");
+                + " t.date_creation desc")
+                .param("immeuble", jwt.getClaimAsString("immeuble"));
         if (onlyAssigned) {
             spec = spec.param("userId", jwt.getClaimAsString("uid"));
         }
@@ -96,8 +98,10 @@ public class TicketController {
     }
 
     @GetMapping("/prestataires")
-    public List<PrestataireView> prestataires() {
-        return jdbc.sql("select id, full_name, email from app_user where role = 'PRESTATAIRE' and enabled = true order by full_name")
+    public List<PrestataireView> prestataires(@AuthenticationPrincipal Jwt jwt) {
+        return jdbc.sql("select id, full_name, email from app_user where role = 'PRESTATAIRE' and enabled = true "
+                        + "and immeuble_id = cast(:immeuble as uuid) order by full_name")
+                .param("immeuble", jwt.getClaimAsString("immeuble"))
                 .query((rs, n) -> new PrestataireView(rs.getObject("id", UUID.class), rs.getString("full_name"), rs.getString("email")))
                 .list();
     }
@@ -147,11 +151,13 @@ public class TicketController {
     }
 
     private ResponseEntity<?> checkAccess(UUID ticketId, Jwt jwt) {
-        TicketState state = jdbc.sql("select statut, assigne_a from ticket where id = cast(:id as uuid)")
+        TicketState state = jdbc.sql("select statut, assigne_a, immeuble_id from ticket where id = cast(:id as uuid)")
                 .param("id", ticketId.toString())
-                .query((rs, n) -> new TicketState(rs.getString("statut"), rs.getObject("assigne_a", UUID.class)))
+                .query((rs, n) -> new TicketState(rs.getString("statut"), rs.getObject("assigne_a", UUID.class),
+                        rs.getObject("immeuble_id", UUID.class)))
                 .optional().orElse(null);
-        if (state == null) {
+        if (state == null || state.immeubleId() == null
+                || !state.immeubleId().toString().equals(jwt.getClaimAsString("immeuble"))) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Ticket introuvable"));
         }
         if ("PRESTATAIRE".equals(jwt.getClaimAsString("role"))
@@ -181,6 +187,9 @@ public class TicketController {
         }
         if (!PRIORITES.contains(request.priorite())) {
             return bad("Priorite invalide");
+        }
+        if (!request.immeubleId().toString().equals(jwt.getClaimAsString("immeuble"))) {
+            return bad("Immeuble introuvable");
         }
         long immeubles = jdbc.sql("select count(*) from immeuble where id = cast(:id as uuid)")
                 .param("id", request.immeubleId().toString()).query(Long.class).single();
@@ -238,11 +247,13 @@ public class TicketController {
         if (!STATUTS.contains(request.statut())) {
             return bad("Statut invalide");
         }
-        TicketState state = jdbc.sql("select statut, assigne_a from ticket where id = cast(:id as uuid)")
+        TicketState state = jdbc.sql("select statut, assigne_a, immeuble_id from ticket where id = cast(:id as uuid)")
                 .param("id", id.toString())
-                .query((rs, n) -> new TicketState(rs.getString("statut"), rs.getObject("assigne_a", UUID.class)))
+                .query((rs, n) -> new TicketState(rs.getString("statut"), rs.getObject("assigne_a", UUID.class),
+                        rs.getObject("immeuble_id", UUID.class)))
                 .optional().orElse(null);
-        if (state == null) {
+        if (state == null || state.immeubleId() == null
+                || !state.immeubleId().toString().equals(jwt.getClaimAsString("immeuble"))) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Ticket introuvable"));
         }
         ResponseEntity<?> denied = checkAccess(id, jwt);
@@ -274,11 +285,13 @@ public class TicketController {
     @PreAuthorize("hasRole('SYNDIC')")
     public ResponseEntity<?> assign(@PathVariable UUID id, @RequestBody AssignationRequest request,
                                     @AuthenticationPrincipal Jwt jwt) {
-        TicketState state = jdbc.sql("select statut, assigne_a from ticket where id = cast(:id as uuid)")
+        TicketState state = jdbc.sql("select statut, assigne_a, immeuble_id from ticket where id = cast(:id as uuid)")
                 .param("id", id.toString())
-                .query((rs, n) -> new TicketState(rs.getString("statut"), rs.getObject("assigne_a", UUID.class)))
+                .query((rs, n) -> new TicketState(rs.getString("statut"), rs.getObject("assigne_a", UUID.class),
+                        rs.getObject("immeuble_id", UUID.class)))
                 .optional().orElse(null);
-        if (state == null) {
+        if (state == null || state.immeubleId() == null
+                || !state.immeubleId().toString().equals(jwt.getClaimAsString("immeuble"))) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Ticket introuvable"));
         }
         String commentaire;
@@ -288,8 +301,10 @@ public class TicketController {
             commentaire = "Assignation retiree";
         } else {
             PrestataireView prestataire = jdbc.sql(
-                            "select id, full_name, email from app_user where id = cast(:id as uuid) and role = 'PRESTATAIRE'")
+                            "select id, full_name, email from app_user where id = cast(:id as uuid) and role = 'PRESTATAIRE' "
+                                    + "and immeuble_id = cast(:immeuble as uuid)")
                     .param("id", request.assigneA().toString())
+                    .param("immeuble", jwt.getClaimAsString("immeuble"))
                     .query((rs, n) -> new PrestataireView(rs.getObject("id", UUID.class), rs.getString("full_name"), rs.getString("email")))
                     .optional().orElse(null);
             if (prestataire == null) {
@@ -391,6 +406,6 @@ public class TicketController {
     public record AssignationRequest(UUID assigneA) {
     }
 
-    private record TicketState(String statut, UUID assigneA) {
+    private record TicketState(String statut, UUID assigneA, UUID immeubleId) {
     }
 }

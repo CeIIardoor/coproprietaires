@@ -25,15 +25,18 @@ public class JwtService {
     public IssuedToken issue(UserEntity user) {
         Instant now = Instant.now();
         Instant expiresAt = now.plusSeconds(properties.expiryMinutes() * 60);
-        JwtClaimsSet claims = JwtClaimsSet.builder()
+        JwtClaimsSet.Builder builder = JwtClaimsSet.builder()
                 .issuer(properties.issuer())
                 .issuedAt(now)
                 .expiresAt(expiresAt)
                 .subject(user.getEmail())
                 .claim("uid", user.getId().toString())
                 .claim("role", user.getRole().name())
-                .claim("name", user.getFullName())
-                .build();
+                .claim("name", user.getFullName());
+        if (user.getImmeubleId() != null) {
+            builder.claim("immeuble", user.getImmeubleId().toString());
+        }
+        JwtClaimsSet claims = builder.build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         String value = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
         return new IssuedToken(value, properties.expiryMinutes() * 60);

@@ -6,6 +6,23 @@ export interface User {
   fullName: string
   phone: string | null
   role: Role
+  immeubleId?: string | null
+}
+
+export interface PublicImmeuble {
+  slug: string
+  nom: string
+  ville: string
+}
+
+export interface TenantInfo {
+  apex: boolean
+  id: string | null
+  slug: string | null
+  nom: string | null
+  adresse: string | null
+  ville: string | null
+  demoAccounts: string[]
 }
 
 export interface AdminUser extends User {
