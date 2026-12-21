@@ -34,7 +34,7 @@ public class PublicController {
     public ResponseEntity<?> tenant(HttpServletRequest request) {
         TenantService.HostTenant host = tenantService.parseHost(request);
         if (host.apex()) {
-            return ResponseEntity.ok(new TenantView(true, null, null, null, null, null, List.of()));
+            return ResponseEntity.ok(new TenantView(true, null, null, null, null, null, List.of(), null));
         }
         TenantService.TenantBuilding building = tenantService.findBuilding(host.slug()).orElse(null);
         if (building == null) {
@@ -48,8 +48,10 @@ public class PublicController {
                         .query(String.class)
                         .list()
                 : List.of();
+        String demoPassword = seedProperties.enabled() && seedProperties.password() != null
+                && !seedProperties.password().isBlank() ? seedProperties.password() : null;
         return ResponseEntity.ok(new TenantView(false, building.id(), building.slug(), building.nom(),
-                building.adresse(), building.ville(), demoAccounts));
+                building.adresse(), building.ville(), demoAccounts, demoPassword));
     }
 
     @GetMapping("/immeubles")
@@ -61,7 +63,7 @@ public class PublicController {
     }
 
     public record TenantView(boolean apex, UUID id, String slug, String nom, String adresse, String ville,
-                             List<String> demoAccounts) {
+                             List<String> demoAccounts, String demoPassword) {
     }
 
     public record ImmeublePublicView(String slug, String nom, String ville) {

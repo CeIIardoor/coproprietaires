@@ -23,6 +23,7 @@ export interface TenantInfo {
   adresse: string | null
   ville: string | null
   demoAccounts: string[]
+  demoPassword: string | null
 }
 
 export interface AdminUser extends User {

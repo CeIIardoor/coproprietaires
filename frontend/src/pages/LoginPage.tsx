@@ -94,7 +94,16 @@ export function LoginPage() {
             <ul>
               {tenant.demoAccounts.map((account) => (
                 <li key={account}>
-                  <button type="button" className="link" onClick={() => setEmail(account)}>
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => {
+                      setEmail(account)
+                      if (tenant.demoPassword) {
+                        setPassword(tenant.demoPassword)
+                      }
+                    }}
+                  >
                     {account}
                   </button>
                 </li>
