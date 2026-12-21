@@ -1,4 +1,4 @@
-export type Role = 'SYNDIC' | 'COPROPRIETAIRE' | 'PRESTATAIRE'
+export type Role = 'SYNDIC' | 'COPROPRIETAIRE' | 'PRESTATAIRE' | 'ADMIN'
 
 export interface User {
   id: string
@@ -17,6 +17,7 @@ export interface PublicImmeuble {
 
 export interface TenantInfo {
   apex: boolean
+  admin: boolean
   id: string | null
   slug: string | null
   nom: string | null
@@ -24,6 +25,36 @@ export interface TenantInfo {
   ville: string | null
   demoAccounts: string[]
   demoPassword: string | null
+}
+
+export interface AdminBuilding {
+  id: string
+  nom: string
+  adresse: string
+  ville: string
+  slug: string
+  createdAt: string
+  nbLots: number
+  syndics: string | null
+}
+
+export interface CreatedBuilding {
+  id: string
+  nom: string
+  slug: string
+  syndicEmail: string
+  certCommand: string
+}
+
+export interface DemandeAbonnement {
+  id: string
+  agence: string
+  contactNom: string
+  email: string
+  telephone: string | null
+  message: string | null
+  statut: 'NOUVELLE' | 'TRAITEE'
+  createdAt: string
 }
 
 export interface AdminUser extends User {

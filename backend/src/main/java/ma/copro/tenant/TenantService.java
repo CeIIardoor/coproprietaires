@@ -11,9 +11,12 @@ import org.springframework.util.StringUtils;
 
 /**
  * Lit l'immeuble depuis le sous-domaine de la requete.
+ * Le sous-domaine "admin" est reserve a l'administration (pas un immeuble).
  */
 @Service
 public class TenantService {
+
+    public static final String ADMIN_SLUG = "admin";
 
     private final JdbcClient jdbc;
     private final TenantProperties properties;
@@ -23,14 +26,14 @@ public class TenantService {
         this.properties = properties;
     }
 
-    /** Domaine principal (apex) ou sous-domaine d'immeuble, sans le port. */
+    /** Domaine principal (apex), sous-domaine admin ou sous-domaine d'immeuble, sans le port. */
     public HostTenant parseHost(HttpServletRequest request) {
         String host = request.getHeader("Host");
         if (!StringUtils.hasText(host)) {
             host = request.getServerName();
         }
         if (!StringUtils.hasText(host)) {
-            return new HostTenant(false, null);
+            return new HostTenant(false, false, null);
         }
         host = host.trim().toLowerCase(Locale.ROOT);
         int colon = host.indexOf(':');
@@ -39,18 +42,21 @@ public class TenantService {
         }
         String base = properties.baseDomain() == null ? "" : properties.baseDomain().trim().toLowerCase(Locale.ROOT);
         if (base.isEmpty()) {
-            return new HostTenant(false, null);
+            return new HostTenant(false, false, null);
         }
         if (host.equals(base)) {
-            return new HostTenant(true, null);
+            return new HostTenant(true, false, null);
         }
         if (host.endsWith("." + base)) {
             String prefix = host.substring(0, host.length() - base.length() - 1);
             if (!prefix.isEmpty() && !prefix.contains(".")) {
-                return new HostTenant(false, prefix);
+                if (ADMIN_SLUG.equals(prefix)) {
+                    return new HostTenant(false, true, null);
+                }
+                return new HostTenant(false, false, prefix);
             }
         }
-        return new HostTenant(false, null);
+        return new HostTenant(false, false, null);
     }
 
     public Optional<TenantBuilding> findBuilding(String slug) {
@@ -68,16 +74,16 @@ public class TenantService {
                 .optional();
     }
 
-    /** Immeuble du sous-domaine ; vide pour le domaine principal ou un sous-domaine inconnu. */
+    /** Immeuble du sous-domaine ; vide pour le domaine principal, admin ou un sous-domaine inconnu. */
     public Optional<TenantBuilding> resolve(HttpServletRequest request) {
         HostTenant host = parseHost(request);
-        if (host.apex()) {
+        if (host.apex() || host.admin()) {
             return Optional.empty();
         }
         return findBuilding(host.slug());
     }
 
-    public record HostTenant(boolean apex, String slug) {
+    public record HostTenant(boolean apex, boolean admin, String slug) {
     }
 
     public record TenantBuilding(UUID id, String slug, String nom, String adresse, String ville) {

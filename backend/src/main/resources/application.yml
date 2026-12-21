@@ -40,6 +40,9 @@ app:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8088}
   tenant:
     base-domain: ${TENANT_BASE_DOMAIN:localhost}
+  admin:
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
   seed:
     enabled: ${DEMO_SEED:true}
     password: ${DEMO_PASSWORD:Demo@2026}

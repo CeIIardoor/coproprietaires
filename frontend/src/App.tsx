@@ -6,11 +6,13 @@ import { ProtectedRoute } from './auth/ProtectedRoute'
 import { LanguageSwitch } from './components/LanguageSwitch'
 import { Layout } from './components/Layout'
 import { useI18n } from './i18n/I18nContext'
+import { AdminApp } from './pages/AdminPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { DocumentsPage } from './pages/DocumentsPage'
 import { FinancesPage } from './pages/FinancesPage'
 import { ImmeubleDetailPage } from './pages/ImmeubleDetailPage'
 import { ImmeublesPage } from './pages/ImmeublesPage'
+import { LandingPage } from './pages/LandingPage'
 import { LoginPage } from './pages/LoginPage'
 import { TicketsPage } from './pages/TicketsPage'
 import { UsersPage } from './pages/UsersPage'
@@ -22,6 +24,7 @@ type LoadState =
   | { status: 'error' }
   | { status: 'notFound' }
   | { status: 'apex'; immeubles: PublicImmeuble[] }
+  | { status: 'admin' }
   | { status: 'tenant'; tenant: TenantInfo }
 
 function apexUrl(): string {
@@ -29,44 +32,6 @@ function apexUrl(): string {
   const parts = hostname.split('.')
   const base = parts.length > 1 ? parts.slice(1).join('.') : hostname
   return `${protocol}//${base}${port ? `:${port}` : ''}`
-}
-
-function ApexPage({ immeubles }: { immeubles: PublicImmeuble[] }) {
-  const { t } = useI18n()
-  const { protocol, host } = window.location
-  return (
-    <div className="login-page">
-      <div className="login-card">
-        <div className="login-top">
-          <div className="brand">
-            <span className="brand-mark">C</span>
-            <div>
-              <h1>{t('app.name')}</h1>
-              <p className="muted">{t('apex.subtitle')}</p>
-            </div>
-          </div>
-          <LanguageSwitch />
-        </div>
-        {immeubles.length === 0 ? (
-          <p className="muted">{t('apex.noBuildings')}</p>
-        ) : (
-          <ul className="building-list">
-            {immeubles.map((item) => (
-              <li key={item.slug}>
-                <div>
-                  <strong>{item.nom}</strong>
-                  <div className="muted small">{item.ville}</div>
-                </div>
-                <a className="btn btn-primary" href={`${protocol}//${item.slug}.${host}`}>
-                  {t('apex.open')}
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
-  )
 }
 
 function NotFoundPage() {
@@ -131,6 +96,10 @@ export default function App() {
         if (!active) {
           return
         }
+        if (tenant.admin) {
+          setState({ status: 'admin' })
+          return
+        }
         if (tenant.apex) {
           const immeubles = await api<PublicImmeuble[]>('/api/public/immeubles').catch(() => [])
           if (active) {
@@ -164,8 +133,11 @@ export default function App() {
   if (state.status === 'notFound') {
     return <NotFoundPage />
   }
+  if (state.status === 'admin') {
+    return <AdminApp />
+  }
   if (state.status === 'apex') {
-    return <ApexPage immeubles={state.immeubles} />
+    return <LandingPage immeubles={state.immeubles} />
   }
   return <TenantApp tenant={state.tenant} />
 }

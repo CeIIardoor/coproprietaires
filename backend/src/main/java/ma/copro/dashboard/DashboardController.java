@@ -36,6 +36,7 @@ public class DashboardController {
             case SYNDIC -> syndicStats(immeuble);
             case COPROPRIETAIRE -> coproprietaireStats(uid, jwt.getSubject(), immeuble);
             case PRESTATAIRE -> prestataireStats(uid, immeuble);
+            case ADMIN -> Map.of();
         };
         return new DashboardResponse(role, jwt.getClaimAsString("name"), stats);
     }

@@ -4,7 +4,8 @@ Application web de gestion de copropriete : Spring Boot 4 (Java 25), React 19 + 
 
 Maquette cliquable couvrant :
 
-- authentification JWT et roles `SYNDIC`, `COPROPRIETAIRE`, `PRESTATAIRE` ;
+- authentification JWT et roles `SYNDIC`, `COPROPRIETAIRE`, `PRESTATAIRE`, plus `ADMIN` pour la plateforme ;
+- page d'accueil publique sur le domaine principal (presentation du service et demande d'abonnement) et espace d'administration sur `admin.<domaine>` ;
 - immeubles, lots (tantiemes), coproprietaires, documents ;
 - finances : tresorerie, budget previsionnel / depenses reelles, appels de fonds, encaissement des paiements, relances reelles par email (Resend) ou SMS (Sent) avec journal des envois ;
 - tickets en Kanban (a traiter, en cours, attente fournisseur, resolu) avec assignation, priorite, historique et photos (compression + miniature) ;
@@ -18,6 +19,7 @@ backend/                 API Spring Boot (Maven)
     auth/                Connexion, jeton JWT, /api/auth/me
     user/                Comptes et roles (gestion reservee au syndic)
     immeuble/            Immeubles, lots, coproprietaires
+    admin/               Administration de la plateforme (immeubles, demandes d'abonnement)
     finance/             Budget, depenses, appels de fonds, paiements, relances, journal des envois
     ticket/              Tickets, historique, assignation, prestataires, photos (TicketPhotoService)
     document/            Documents (PV d'AG, reglements, contrats, devis)
@@ -28,7 +30,7 @@ backend/                 API Spring Boot (Maven)
     disk/                Surveillance du disque : DiskWatcher (email a 75 %) et DiskGuard (suppression a 95 %)
     ratelimit/           Limitation des requetes /api par adresse IP (RateLimitFilter)
     config/              Securite, CORS, JWT, comptes et liens de demonstration
-    tenant/              Sous-domaines par immeuble (TenantService) et routes publiques
+    tenant/              Sous-domaines par immeuble et sous-domaine admin (TenantService), routes publiques
   src/main/resources/
     application.yml
     db/migration/        Migrations Flyway
@@ -39,11 +41,12 @@ backend/                 API Spring Boot (Maven)
       V5__seed_demo.sql              donnees de demonstration
       V6__photos_tickets_journal_relances.sql  colonnes photo, table relance_envoi
       V7__multi_tenant.sql          slug des immeubles, immeuble_id des comptes
+      V8__admin_et_demandes.sql     role ADMIN, table demande_abonnement, slug admin reserve
 frontend/                React + TypeScript + Vite, build servi par Nginx
   src/api/client.ts      Client API (JSON, upload multipart, images authentifiees)
   src/image.ts           Compression des photos dans le navigateur (canvas, JPEG)
   src/i18n/              Traductions francais / anglais
-  src/pages/             Connexion, tableau de bord, immeubles, finances, tickets, documents, utilisateurs
+  src/pages/             Page d'accueil, administration, connexion, tableau de bord, immeubles, finances, tickets, documents, utilisateurs
   nginx.conf             Proxy /api vers le backend + fallback SPA (limite 20 Mo)
 docker-compose.yml       db + backend + frontend (volumes pgdata et uploads-data)
 .env.example             Variables d'environnement
@@ -60,7 +63,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Application : http://localhost:8088 (ou le port defini par `HTTP_PORT`). En local, chaque immeuble est aussi servi sur son sous-domaine : http://almanar.localhost:8088 et http://annakhil.localhost:8088 ; http://localhost:8088 affiche la liste des immeubles.
+Application : http://localhost:8088 (ou le port defini par `HTTP_PORT`). En local, le domaine principal affiche la page d'accueil publique ; chaque immeuble est servi sur son sous-domaine : http://almanar.localhost:8088 et http://annakhil.localhost:8088 ; l'administration est sur http://admin.localhost:8088 (definir `ADMIN_EMAIL` et `ADMIN_PASSWORD` dans `.env`).
 
 Sur cette machine, Docker tourne dans WSL. Depuis PowerShell, utiliser `wsl --cd /mnt/c/Users/YassineLaouina/Desktop/coproprietaires docker compose down -v`.
 
@@ -75,7 +78,10 @@ curl -X POST http://localhost:8088/api/auth/login \
 
 ## Sous-domaines par immeuble
 
-Chaque immeuble a un sous-domaine : `<slug>.<TENANT_BASE_DOMAIN>` (en production `almanar.coproprietaires.ma`, `annakhil.coproprietaires.ma`). Le domaine principal affiche la liste publique des immeubles.
+Chaque immeuble a un sous-domaine : `<slug>.<TENANT_BASE_DOMAIN>` (en production `almanar.coproprietaires.ma`, `annakhil.coproprietaires.ma`). Le domaine principal affiche la page d'accueil publique (presentation du service pour les syndics et les agences, formulaire de demande d'abonnement, acces aux immeubles existants).
+
+- Sous-domaine special `admin.<TENANT_BASE_DOMAIN>` (en production `admin.coproprietaires.ma`) : espace d'administration de la plateforme. Ce n'est pas un immeuble ; le slug `admin` est refuse a la creation d'un immeuble.
+- Compte administrateur : cree au demarrage par `AdminSeeder` si `ADMIN_EMAIL` et `ADMIN_PASSWORD` (8 caracteres minimum) sont definis et si l'email n'existe pas encore. Un compte `ADMIN` ne peut se connecter que sur le sous-domaine `admin` ; un autre compte y est refuse (403), et un compte `ADMIN` est refuse sur les sous-domaines d'immeubles.
 
 - Le `slug` est stocke dans `immeuble.slug` (minuscules, chiffres et tirets, unique). La migration V7 a mis `almanar` et `annakhil` pour les immeubles de demonstration.
 - Chaque compte appartient a un seul immeuble (`app_user.immeuble_id`). La connexion verifie que l'immeuble du sous-domaine correspond au compte.
@@ -84,7 +90,8 @@ Chaque immeuble a un sous-domaine : `<slug>.<TENANT_BASE_DOMAIN>` (en production
 - Le jeton est stocke par origine dans le navigateur : il faut se connecter sur chaque sous-domaine.
 - `TENANT_BASE_DOMAIN` : domaine principal (defaut `localhost` en local, `coproprietaires.ma` en production).
 - En production : creer l'enregistrement DNS `*.coproprietaires.ma` vers le serveur, ajouter `*.coproprietaires.ma` a Nginx, et ajouter `https://*.coproprietaires.ma` dans `CORS_ALLOWED_ORIGINS`. Le certificat Let's Encrypt couvre les sous-domaines avec la validation HTTP (`certbot certonly --webroot -w /var/www/certbot -d coproprietaires.ma -d almanar.coproprietaires.ma -d annakhil.coproprietaires.ma`).
-- Nouvel immeuble : ajouter le `slug` (colonne `immeuble.slug`), puis lancer sur le serveur `sudo scripts/add-building-cert.sh <slug>`. Le script ajoute `<slug>.coproprietaires.ma` au certificat Let's Encrypt existant (validation HTTP par webroot), verifie `nginx -t` et recharge Nginx. Le bloc Nginx `*.coproprietaires.ma` couvre deja tous les sous-domaines ; seul l'enregistrement DNS `*.coproprietaires.ma` est necessaire. Si le sous-domaine est deja dans le certificat, le script ne change pas le certificat et recharge seulement Nginx.
+- Nouvel immeuble : se connecter sur `admin.coproprietaires.ma`, remplir le formulaire « Nouvel immeuble » (nom, adresse, ville, slug, compte du premier syndic). Le compte syndic est cree et rattache a l'immeuble. L'administration affiche ensuite la commande serveur `sudo scripts/add-building-cert.sh <slug>` : elle ajoute `<slug>.coproprietaires.ma` au certificat Let's Encrypt existant (validation HTTP par webroot), verifie `nginx -t` et recharge Nginx. Le bloc Nginx `*.coproprietaires.ma` couvre deja tous les sous-domaines ; seul l'enregistrement DNS `*.coproprietaires.ma` est necessaire. Si le sous-domaine est deja dans le certificat, le script ne change pas le certificat et recharge seulement Nginx. Le sous-domaine `admin` se certifie de la meme facon : `sudo scripts/add-building-cert.sh admin`.
+- Demandes d'abonnement : le formulaire de la page d'accueil enregistre une demande (`POST /api/public/demandes`, uniquement sur le domaine principal). L'administration liste les demandes et permet de les marquer « traitee ».
 
 ## Envoi des relances (email / SMS)
 
@@ -136,7 +143,12 @@ Deux immeubles : Residence Al Manar (Casablanca, 10 lots, 1000 tantiemes) et Res
 
 | Methode | Chemin | Acces | Description |
 |---|---|---|---|
-| GET | `/api/public/tenant` | public | Immeuble du sous-domaine (`apex: true` sur le domaine principal) |
+| GET | `/api/public/tenant` | public | Immeuble du sous-domaine (`apex: true` sur le domaine principal, `admin: true` sur `admin`) |
+| POST | `/api/public/demandes` | public | Demande d'abonnement depuis la page d'accueil (domaine principal seulement) |
+| GET | `/api/admin/immeubles` | ADMIN | Liste des immeubles (sous-domaine admin) |
+| POST | `/api/admin/immeubles` | ADMIN | Creer un immeuble et son premier compte syndic |
+| GET | `/api/admin/demandes` | ADMIN | Liste des demandes d'abonnement |
+| POST | `/api/admin/demandes/{id}/traiter` | ADMIN | Marquer une demande comme traitee |
 | GET | `/api/public/immeubles` | public | Liste publique des immeubles (slug, nom, ville) |
 | POST | `/api/auth/login` | public | Connexion, renvoie un jeton JWT |
 | GET | `/api/auth/me` | authentifie | Profil de l'utilisateur connecte |
@@ -191,5 +203,6 @@ Le jeton se transmet dans l'en-tete `Authorization: Bearer <jeton>`.
 
 - Mettre un certificat HTTPS devant Nginx (Let's Encrypt, Certbot ou un reverse proxy existant).
 - Changer `JWT_SECRET`, `POSTGRES_PASSWORD`, ajouter les origines publiques dans `CORS_ALLOWED_ORIGINS` (`https://coproprietaires.ma,https://*.coproprietaires.ma`), definir `TENANT_BASE_DOMAIN=coproprietaires.ma` et desactiver `DEMO_SEED`.
+- Definir `ADMIN_EMAIL` et `ADMIN_PASSWORD` pour le compte administrateur de `admin.coproprietaires.ma`, et ajouter le sous-domaine admin au certificat : `sudo scripts/add-building-cert.sh admin`.
 - Renseigner `RESEND_API_KEY` (domaine expediteur verifie) et `SENT_API_KEY` pour les envois reels.
 - Faire des sauvegardes regulieres des volumes `pgdata` et `uploads-data`.

@@ -49,12 +49,22 @@ public class AuthController {
                     .body(Map.of("error", "Email ou mot de passe incorrect"));
         }
         UserEntity user = found.get();
+        if (tenantService.parseHost(httpRequest).admin()) {
+            if (user.getRole() != Role.ADMIN) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("error", "Ce compte n'est pas un compte administrateur"));
+            }
+            JwtService.IssuedToken issued = jwtService.issue(user);
+            return ResponseEntity.ok(new LoginResponse(issued.token(), "Bearer", issued.expiresInSeconds(),
+                    UserMe.from(user)));
+        }
         TenantService.TenantBuilding building = tenantService.resolve(httpRequest).orElse(null);
         if (building == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("error", "Immeuble introuvable pour cette adresse"));
         }
-        if (user.getImmeubleId() == null || !building.id().equals(user.getImmeubleId())) {
+        if (user.getRole() == Role.ADMIN || user.getImmeubleId() == null
+                || !building.id().equals(user.getImmeubleId())) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(Map.of("error", "Ce compte n'appartient pas a cet immeuble"));
         }

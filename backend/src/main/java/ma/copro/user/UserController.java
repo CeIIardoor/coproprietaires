@@ -51,6 +51,9 @@ public class UserController {
     @PostMapping
     public ResponseEntity<?> create(@Valid @RequestBody CreateUserRequest request,
                                     @AuthenticationPrincipal Jwt jwt) {
+        if (request.role() == Role.ADMIN) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", "Role invalide"));
+        }
         String email = request.email().trim().toLowerCase();
         if (users.existsByEmailIgnoreCase(email)) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "Un compte existe deja avec cet email"));
