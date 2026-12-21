@@ -60,6 +60,8 @@ docker compose ps
 
 Application : http://localhost:8088 (ou le port defini par `HTTP_PORT`).
 
+Sur cette machine, Docker tourne dans WSL. Depuis PowerShell, utiliser `wsl --cd /mnt/c/Users/YassineLaouina/Desktop/coproprietaires docker compose down -v`.
+
 Verification rapide :
 
 ```bash
