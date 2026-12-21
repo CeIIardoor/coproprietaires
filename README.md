@@ -84,7 +84,7 @@ Chaque immeuble a un sous-domaine : `<slug>.<TENANT_BASE_DOMAIN>` (en production
 - Le jeton est stocke par origine dans le navigateur : il faut se connecter sur chaque sous-domaine.
 - `TENANT_BASE_DOMAIN` : domaine principal (defaut `localhost` en local, `coproprietaires.ma` en production).
 - En production : creer l'enregistrement DNS `*.coproprietaires.ma` vers le serveur, ajouter `*.coproprietaires.ma` a Nginx, et ajouter `https://*.coproprietaires.ma` dans `CORS_ALLOWED_ORIGINS`. Le certificat Let's Encrypt couvre les sous-domaines avec la validation HTTP (`certbot certonly --webroot -w /var/www/certbot -d coproprietaires.ma -d almanar.coproprietaires.ma -d annakhil.coproprietaires.ma`).
-- Nouvel immeuble : ajouter le `slug`, puis etendre le certificat avec `certbot` pour le nouveau sous-domaine.
+- Nouvel immeuble : ajouter le `slug` (colonne `immeuble.slug`), puis lancer sur le serveur `sudo scripts/add-building-cert.sh <slug>`. Le script ajoute `<slug>.coproprietaires.ma` au certificat Let's Encrypt existant (validation HTTP par webroot), verifie `nginx -t` et recharge Nginx. Le bloc Nginx `*.coproprietaires.ma` couvre deja tous les sous-domaines ; seul l'enregistrement DNS `*.coproprietaires.ma` est necessaire. Si le sous-domaine est deja dans le certificat, le script ne change pas le certificat et recharge seulement Nginx.
 
 ## Envoi des relances (email / SMS)
 
