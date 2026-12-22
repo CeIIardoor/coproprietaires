@@ -114,13 +114,14 @@ public class AdminController {
         UUID userId = UUID.randomUUID();
         String nom = body.nom().trim();
         jdbc.sql("""
-                insert into immeuble (id, nom, adresse, ville, nb_lots, nb_tantiemes, solde_ouverture)
-                values (cast(:id as uuid), :nom, :adresse, :ville, 0, 1000, 0)
+                insert into immeuble (id, nom, adresse, ville, slug, nb_lots, nb_tantiemes, solde_ouverture)
+                values (cast(:id as uuid), :nom, :adresse, :ville, :slug, 0, 1000, 0)
                 """)
                 .param("id", buildingId.toString())
                 .param("nom", nom)
                 .param("adresse", body.adresse().trim())
                 .param("ville", body.ville().trim())
+                .param("slug", slug)
                 .update();
         jdbc.sql("""
                 insert into app_user (id, email, password_hash, full_name, phone, role, immeuble_id, enabled)
