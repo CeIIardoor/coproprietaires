@@ -2,7 +2,7 @@
 Description=Surveille les demandes de certificat des nouveaux immeubles
 
 [Path]
-DirectoryNotEmpty=/home/ubuntu/cert-queue
+PathExistsGlob=/home/ubuntu/cert-queue/*.req
 Unit=copro-cert-agent.service
 
 [Install]
